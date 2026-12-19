@@ -1,0 +1,61 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Next.js / Build outputs
+.next/
+out/
+dist/
+build/
+.cache/
+next-env.d.ts
+*.tsbuildinfo
+
+# Environment variables (keep example templates)
+.env*
+!.env.example
+!backend/.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+.venv/
+venv/
+env/
+.pytest_cache/
+
+# Local SQLite database & generated runtime media
+backend/adcraft.db
+backend/adcraft.db-*
+backend/static/banners/*
+!backend/static/banners/.gitkeep
+backend/static/uploads/*
+!backend/static/uploads/.gitkeep
+
+# Logs & temp files
+*-debug.log*
+logs/
+*.log
+.vite/
+vite.config.*.timestamp-*
+.claude-replay.*
+.tmp-*
+*.cjs
+fix_*.js
+update_*.js
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Local design & agent tooling state
+/.figma/
+/.plugins/
+/.opencode-skills/
+/Coolors_screenshots/
