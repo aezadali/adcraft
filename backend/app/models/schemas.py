@@ -89,6 +89,8 @@ class BannerMetadata(BaseModel):
     file_format: str
     file_size_bytes: int
     created_at: str
+    engine_used: Optional[str] = "pillow_template"
+    model_used: Optional[str] = None
 
 class BannerGenerateResponse(BaseModel):
     success: bool
@@ -99,6 +101,8 @@ class BannerGenerateResponse(BaseModel):
     dimensions: Dict[str, Any]
     metadata: BannerMetadata
     generation_status: str = "completed"
+    engine_used: Optional[str] = "pillow_template"
+    model_used: Optional[str] = None
     message: Optional[str] = None
 
 class MultiBannerGenerateRequest(BaseModel):
@@ -262,6 +266,42 @@ class DashboardStatsResponse(BaseModel):
     monthly_usage_current: int
     monthly_usage_limit: int
     recent_projects: List[ProjectResponse]
+
+# ----------------- Auth Schemas -----------------
+class SignupRequest(BaseModel):
+    full_name: str = Field(..., min_length=2, max_length=100)
+    email: str = Field(..., min_length=5, max_length=160)
+    password: str = Field(..., min_length=6, max_length=128)
+    role: Optional[str] = "Marketing Manager"
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+class UserResponse(BaseModel):
+    id: str
+    full_name: str
+    email: str
+    role: str
+    avatar_url: str
+    created_at: str
+
+class AuthResponse(BaseModel):
+    success: bool
+    token: str
+    user: UserResponse
+    message: Optional[str] = None
+
+# ----------------- Batch & Admin Schemas -----------------
+class BatchProjectIdsRequest(BaseModel):
+    project_ids: List[str] = Field(..., min_length=1)
+
+class BatchStatusUpdateRequest(BaseModel):
+    project_ids: List[str] = Field(..., min_length=1)
+    status: str = Field(..., min_length=2, max_length=40)
+
+class AdminUserRoleUpdate(BaseModel):
+    role: str = Field(..., min_length=2, max_length=60)
 
 # ----------------- Unified Error Response -----------------
 class ErrorDetail(BaseModel):

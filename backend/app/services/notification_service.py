@@ -5,10 +5,10 @@ from ..db.database import get_connection
 from ..models.schemas import NotificationResponse
 
 class NotificationService:
-    def list_notifications(self, limit: int = 20) -> List[NotificationResponse]:
+    def list_notifications(self, limit: int = 20, user_id: str = "default") -> List[NotificationResponse]:
         conn = get_connection()
         cursor = conn.cursor()
-        cursor.execute("SELECT * FROM notifications ORDER BY created_at DESC LIMIT ?", (limit,))
+        cursor.execute("SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT ?", (user_id, limit))
         rows = cursor.fetchall()
         conn.close()
 
@@ -25,34 +25,37 @@ class NotificationService:
             for r in rows
         ]
 
-    def mark_as_read(self, notification_id: str) -> bool:
+    def mark_as_read(self, notification_id: str, user_id: Optional[str] = None) -> bool:
         conn = get_connection()
         cursor = conn.cursor()
-        cursor.execute("UPDATE notifications SET read = 1 WHERE id = ?", (notification_id,))
+        if user_id:
+            cursor.execute("UPDATE notifications SET read = 1 WHERE id = ? AND user_id = ?", (notification_id, user_id))
+        else:
+            cursor.execute("UPDATE notifications SET read = 1 WHERE id = ?", (notification_id,))
         updated = cursor.rowcount > 0
         conn.commit()
         conn.close()
         return updated
 
-    def mark_all_as_read(self) -> int:
+    def mark_all_as_read(self, user_id: str = "default") -> int:
         conn = get_connection()
         cursor = conn.cursor()
-        cursor.execute("UPDATE notifications SET read = 1 WHERE read = 0")
+        cursor.execute("UPDATE notifications SET read = 1 WHERE read = 0 AND user_id = ?", (user_id,))
         count = cursor.rowcount
         conn.commit()
         conn.close()
         return count
 
-    def add_notification(self, type: str, title: str, message: str, link: Optional[str] = None) -> NotificationResponse:
+    def add_notification(self, type: str, title: str, message: str, link: Optional[str] = None, user_id: str = "default") -> NotificationResponse:
         conn = get_connection()
         cursor = conn.cursor()
         notif_id = str(uuid.uuid4())
         now = datetime.utcnow().isoformat()
 
         cursor.execute("""
-        INSERT INTO notifications (id, type, title, message, read, link, created_at)
-        VALUES (?, ?, ?, ?, 0, ?, ?)
-        """, (notif_id, type, title, message, link or "", now))
+        INSERT INTO notifications (id, user_id, type, title, message, read, link, created_at)
+        VALUES (?, ?, ?, ?, ?, 0, ?, ?)
+        """, (notif_id, user_id, type, title, message, link or "", now))
         conn.commit()
         conn.close()
 

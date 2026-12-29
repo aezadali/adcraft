@@ -1,9 +1,11 @@
 import sqlite3
 import json
 import uuid
+import os
 from datetime import datetime
 from pathlib import Path
 from typing import Optional, List, Dict, Any
+import bcrypt
 from ..config import settings
 
 DB_PATH = settings.BASE_DIR / "adcraft.db"
@@ -21,6 +23,7 @@ def init_db():
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS projects (
         id TEXT PRIMARY KEY,
+        user_id TEXT DEFAULT 'default',
         name TEXT NOT NULL,
         product_url TEXT,
         product_name TEXT NOT NULL,
@@ -84,6 +87,7 @@ def init_db():
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS notifications (
         id TEXT PRIMARY KEY,
+        user_id TEXT DEFAULT 'default',
         type TEXT NOT NULL,
         title TEXT NOT NULL,
         message TEXT NOT NULL,
@@ -113,6 +117,48 @@ def init_db():
     )
     """)
 
+    # 7. Users Table
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY,
+        full_name TEXT NOT NULL,
+        email TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        role TEXT DEFAULT 'Marketing Manager',
+        avatar_url TEXT DEFAULT '',
+        created_at TEXT NOT NULL
+    )
+    """)
+
+    # 8. Auth Sessions Table
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS sessions (
+        token TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+    )
+    """)
+
+    conn.commit()
+
+    # Safe schema migrations for existing SQLite databases
+    cursor.execute("PRAGMA table_info(projects)")
+    project_cols = {row[1] for row in cursor.fetchall()}
+    if "user_id" not in project_cols:
+        cursor.execute("ALTER TABLE projects ADD COLUMN user_id TEXT DEFAULT 'default'")
+
+    cursor.execute("PRAGMA table_info(notifications)")
+    notif_cols = {row[1] for row in cursor.fetchall()}
+    if "user_id" not in notif_cols:
+        cursor.execute("ALTER TABLE notifications ADD COLUMN user_id TEXT DEFAULT 'default'")
+
+    # Indexes for multi-tenant queries and auth lookups
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_projects_user_id ON projects (user_id)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_notifications_user_id ON notifications (user_id)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions (user_id)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_users_email ON users (email)")
     conn.commit()
 
     # Seed default rows if not present
@@ -135,6 +181,34 @@ def init_db():
     cursor.execute("SELECT id FROM analytics WHERE id = 'global'")
     if not cursor.fetchone():
         cursor.execute("INSERT INTO analytics (id, total_ads_generated, total_downloads) VALUES ('global', 3, 1)")
+
+    # Seed default user account if users table is empty
+    cursor.execute("SELECT id FROM users WHERE LOWER(email) = 'aezad@auralabs.com'")
+    demo_row = cursor.fetchone()
+    if not demo_row:
+        now = datetime.utcnow().isoformat()
+        demo_user_id = f"usr_{uuid.uuid4().hex[:10]}"
+        pw_hash = bcrypt.hashpw("adcraft123".encode("utf-8"), bcrypt.gensalt(rounds=12)).decode("utf-8")
+        cursor.execute("""
+        INSERT INTO users (id, full_name, email, password_hash, role, avatar_url, created_at)
+        VALUES (?, 'Aezad Ali', 'aezad@auralabs.com', ?, 'Marketing Manager', '', ?)
+        """, (demo_user_id, pw_hash, now))
+    else:
+        demo_user_id = demo_row["id"]
+
+    # Seed default Admin account if not present (for Week 9 RBAC Admin Portal)
+    cursor.execute("SELECT id FROM users WHERE LOWER(email) = 'admin@auralabs.com'")
+    if not cursor.fetchone():
+        now = datetime.utcnow().isoformat()
+        admin_pw_hash = bcrypt.hashpw("admin123".encode("utf-8"), bcrypt.gensalt(rounds=12)).decode("utf-8")
+        cursor.execute("""
+        INSERT INTO users (id, full_name, email, password_hash, role, avatar_url, created_at)
+        VALUES (?, 'System Admin', 'admin@auralabs.com', ?, 'Admin', '', ?)
+        """, (f"usr_{uuid.uuid4().hex[:10]}", admin_pw_hash, now))
+
+    # Assign legacy 'default' projects & notifications to demo user so Aezad keeps seeded workspace data
+    cursor.execute("UPDATE projects SET user_id = ? WHERE user_id IS NULL OR user_id = 'default'", (demo_user_id,))
+    cursor.execute("UPDATE notifications SET user_id = ? WHERE user_id IS NULL OR user_id = 'default'", (demo_user_id,))
 
     # Seed initial projects if table is empty
     cursor.execute("SELECT COUNT(*) as cnt FROM projects")
@@ -238,12 +312,25 @@ def init_db():
 
         # Seed initial notification
         cursor.execute("""
-        INSERT INTO notifications (id, type, title, message, read, link, created_at)
-        VALUES (?, 'system', 'Welcome to AdCraft AI', 'Your creative workspace is initialized with real analytics and templates.', 0, '/projects', ?)
-        """, (str(uuid.uuid4()), now))
+        INSERT INTO notifications (id, user_id, type, title, message, read, link, created_at)
+        VALUES (?, ?, 'system', 'Welcome to AdCraft AI', 'Your creative workspace is initialized with real analytics and templates.', 0, '/projects', ?)
+        """, (str(uuid.uuid4()), demo_user_id, now))
+
+    # Ensure seeded/legacy rows belong to demo_user_id
+    cursor.execute("UPDATE projects SET user_id = ? WHERE user_id IS NULL OR user_id = 'default'", (demo_user_id,))
+    cursor.execute("UPDATE notifications SET user_id = ? WHERE user_id IS NULL OR user_id = 'default'", (demo_user_id,))
 
     conn.commit()
     conn.close()
+
+def get_default_user_id() -> str:
+    """Return the seeded demo user ID for unauthenticated/default fallback calls."""
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT id FROM users WHERE LOWER(email) = 'aezad@auralabs.com'")
+    row = cursor.fetchone()
+    conn.close()
+    return row["id"] if row else "default"
 
 # Initialize upon module import
 init_db()

@@ -20,14 +20,14 @@ class GeminiService:
 
         if api_key and api_key.strip():
             try:
-                variations = self._call_gemini_api(api_key, req)
+                variations, model_used = self._call_gemini_api(api_key, req)
                 if variations and len(variations) >= 5:
                     return AdCopyResponse(
                         success=True,
                         variations=variations,
-                        model_used="gemini-2.0-flash",
+                        model_used=model_used,
                         product_name=req.product_name,
-                        message="Generated 10 variations via Google Gemini API"
+                        message=f"Generated {len(variations)} variations via Google Gemini API ({model_used})"
                     )
             except Exception as e:
                 print(f"[GeminiService] Gemini API call failed or timed out: {e}. Falling back to internal engine.")
@@ -42,9 +42,9 @@ class GeminiService:
             message="Generated 10 variations via Advertising Framework Engine"
         )
 
-    def _call_gemini_api(self, api_key: str, req: AdCopyRequest) -> List[AdCopyVariation]:
+    def _call_gemini_api(self, api_key: str, req: AdCopyRequest) -> tuple[List[AdCopyVariation], str]:
         """
-        Calls Google Gemini API using google-genai SDK or direct HTTPS endpoint.
+        Calls Google Gemini API via REST endpoint using current active Flash models.
         """
         prompt = f"""
 You are an elite direct-response advertising copywriter. Generate 10 distinct social media advertising copy variations for the following product:
@@ -70,7 +70,12 @@ Write all copy strictly in {req.language or 'English (US)'}.
 Respond ONLY with valid JSON (array of 10 objects), with no markdown formatting or extra commentary.
 """
         import requests
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={api_key}"
+        primary_model = (getattr(settings, "GEMINI_TEXT_MODEL", "") or os.getenv("GEMINI_TEXT_MODEL", "") or "gemini-3.5-flash-lite").strip()
+        candidate_models = [primary_model]
+        for m in ("gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.1-flash-lite"):
+            if m not in candidate_models:
+                candidate_models.append(m)
+
         headers = {"Content-Type": "application/json"}
         temp = max(0.2, min(1.2, float(req.creativity if req.creativity is not None else 0.7)))
         payload = {
@@ -85,33 +90,41 @@ Respond ONLY with valid JSON (array of 10 objects), with no markdown formatting 
             }
         }
 
-        resp = requests.post(url, headers=headers, json=payload, timeout=12)
-        if resp.status_code != 200:
-            raise RuntimeError(f"Gemini API returned status {resp.status_code}: {resp.text}")
+        last_err = None
+        for model_name in candidate_models:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+            resp = requests.post(url, headers=headers, json=payload, timeout=18)
+            if resp.status_code == 404:
+                last_err = f"Model {model_name} returned 404"
+                continue
+            if resp.status_code != 200:
+                raise RuntimeError(f"Gemini API returned status {resp.status_code}: {resp.text}")
 
-        res_data = resp.json()
-        raw_text = res_data["candidates"][0]["content"]["parts"][0]["text"]
-        
-        # Clean any backticks if present
-        clean_text = re.sub(r"^```json\s*", "", raw_text.strip(), flags=re.MULTILINE)
-        clean_text = re.sub(r"```$", "", clean_text.strip(), flags=re.MULTILINE)
-        
-        parsed = json.loads(clean_text)
-        if isinstance(parsed, dict) and "variations" in parsed:
-            parsed = parsed["variations"]
+            res_data = resp.json()
+            raw_text = res_data["candidates"][0]["content"]["parts"][0]["text"]
+            
+            # Clean any backticks if present
+            clean_text = re.sub(r"^```json\s*", "", raw_text.strip(), flags=re.MULTILINE)
+            clean_text = re.sub(r"```$", "", clean_text.strip(), flags=re.MULTILINE)
+            
+            parsed = json.loads(clean_text)
+            if isinstance(parsed, dict) and "variations" in parsed:
+                parsed = parsed["variations"]
 
-        variations = []
-        for idx, item in enumerate(parsed):
-            variations.append(AdCopyVariation(
-                id=idx + 1,
-                angle=item.get("angle", f"Angle {idx+1}"),
-                headline=item.get("headline", req.product_name),
-                body=item.get("body", req.product_description),
-                cta=item.get("cta", req.call_to_action or "Shop Now"),
-                supporting_text=item.get("supporting_text", "")
-            ))
+            variations = []
+            for idx, item in enumerate(parsed):
+                variations.append(AdCopyVariation(
+                    id=idx + 1,
+                    angle=item.get("angle", f"Angle {idx+1}"),
+                    headline=item.get("headline", req.product_name),
+                    body=item.get("body", req.product_description),
+                    cta=item.get("cta", req.call_to_action or "Shop Now"),
+                    supporting_text=item.get("supporting_text", "")
+                ))
 
-        return variations
+            return variations, model_name
+
+        raise RuntimeError(last_err or "No Gemini text model succeeded")
 
     def _generate_framework_copies(self, req: AdCopyRequest) -> List[AdCopyVariation]:
         """

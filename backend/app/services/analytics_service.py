@@ -3,12 +3,12 @@ from ..models.schemas import DashboardStatsResponse
 from .project_service import project_service
 
 class AnalyticsService:
-    def get_dashboard_stats(self) -> DashboardStatsResponse:
+    def get_dashboard_stats(self, user_id: str = "default") -> DashboardStatsResponse:
         conn = get_connection()
         cursor = conn.cursor()
 
-        # 1. Total projects
-        cursor.execute("SELECT COUNT(*) as total FROM projects")
+        # 1. Total projects for this user
+        cursor.execute("SELECT COUNT(*) as total FROM projects WHERE user_id = ?", (user_id,))
         total_projects = cursor.fetchone()["total"]
 
         # 2. Ads generated
@@ -25,8 +25,8 @@ class AnalyticsService:
 
         conn.close()
 
-        # 4. Recent projects (top 3)
-        recent_projects = project_service.list_projects(sort_by="last_modified")[:3]
+        # 4. Recent projects (top 3 for this user)
+        recent_projects = project_service.list_projects(sort_by="last_modified", user_id=user_id)[:3]
 
         return DashboardStatsResponse(
             total_projects=total_projects,

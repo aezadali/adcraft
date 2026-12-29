@@ -13,6 +13,8 @@ import {
   updateProject,
   duplicateProject,
   deleteProject,
+  batchDeleteProjects,
+  batchUpdateProjectStatus,
   recordDownload,
   getBrandKit,
   saveBrandKit,
@@ -27,6 +29,14 @@ import {
   markNotificationRead,
   markAllNotificationsRead,
   getDashboardStats,
+  AUTH_TOKEN_KEY,
+  AUTH_USER_KEY,
+  getCurrentUser,
+  logoutAccount,
+  getAdminOverview,
+  updateAdminUserRole,
+  deleteAdminUser,
+  AdminOverviewData,
   ScrapedProductData,
   AdCopyVariationData,
   BannerResponseData,
@@ -35,7 +45,9 @@ import {
   BrandKitData,
   SettingsData,
   NotificationData,
-  DashboardStatsData
+  DashboardStatsData,
+  AuthUserData,
+  AuthResponseData
 } from '@/lib/api'
 
 type IconName =
@@ -75,6 +87,7 @@ type IconName =
   | 'external'
   | 'save'
   | 'trash'
+  | 'shield'
 
 const paths: Record<IconName, React.ReactNode> = {
   home: <><path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10"/><path d="M9 20v-6h6v6"/></>,
@@ -112,7 +125,8 @@ const paths: Record<IconName, React.ReactNode> = {
   filter: <path d="M3 5h18l-7 8v6l-4 2v-8L3 5Z"/>,
   external: <><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 13v7H4V6h7"/></>,
   save: <><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></>,
-  trash: <><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></>
+  trash: <><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></>,
+  shield: <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/>
 }
 
 function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
@@ -169,7 +183,7 @@ const navItems: { id: Screen; label: string; icon: IconName }[] = [
   { id: 'settings', label: 'Settings', icon: 'settings' },
 ]
 
-type Screen = 'dashboard' | 'create' | 'copies' | 'studio' | 'projects' | 'templates' | 'brand' | 'billing' | 'settings' | 'landing'
+type Screen = 'dashboard' | 'create' | 'copies' | 'studio' | 'projects' | 'templates' | 'brand' | 'billing' | 'settings' | 'admin' | 'landing'
 
 function Logo({ className }: { className?: string }) {
   return (
@@ -189,7 +203,9 @@ function Sidebar({
   open,
   close,
   stats,
-  settings
+  settings,
+  authUser,
+  onLogout
 }: {
   screen: Screen
   setScreen: (s: Screen) => void
@@ -197,14 +213,19 @@ function Sidebar({
   close: () => void
   stats: DashboardStatsData | null
   settings: SettingsData | null
+  authUser: AuthUserData | null
+  onLogout: () => void
 }) {
   const currentUsage = stats ? stats.monthly_usage_current : 0
   const limitUsage = stats ? stats.monthly_usage_limit : 5
   const remaining = stats ? Math.max(0, limitUsage - currentUsage) : 5
   const pct = stats ? Math.min(100, Math.round((currentUsage / limitUsage) * 100)) : 0
 
-  const userName = settings ? `${settings.first_name} ${settings.last_name}` : 'Aezad Ali'
-  const initials = settings && settings.first_name ? `${settings.first_name[0]}${settings.last_name ? settings.last_name[0] : ''}` : 'AA'
+  const userName = authUser?.full_name || (settings ? `${settings.first_name} ${settings.last_name}`.trim() : 'Aezad Ali')
+  const initials = userName
+    ? userName.split(' ').filter(Boolean).slice(0, 2).map(p => p[0].toUpperCase()).join('')
+    : 'AA'
+  const userRole = authUser?.role || settings?.role || 'Free plan'
 
   return <aside className={`sidebar ${open ? 'sidebar-open' : ''}`}>
     <div className="sidebar-head"><Logo/><button className="icon-btn mobile-only" onClick={close} aria-label="Close menu"><Icon name="x"/></button></div>
@@ -213,7 +234,11 @@ function Sidebar({
       {navItems.slice(0, 5).map(item => <button key={item.id} className={`nav-item ${screen === item.id ? 'active' : ''}`} onClick={() => { setScreen(item.id); close() }}><Icon name={item.icon}/><span>{item.label}</span>{item.id === 'create' && <span className="nav-plus">+</span>}</button>)}
       <div className="nav-label nav-label-space">Manage</div>
       {navItems.slice(5).map(item => <button key={item.id} className={`nav-item ${screen === item.id ? 'active' : ''}`} onClick={() => { setScreen(item.id); close() }}><Icon name={item.icon}/><span>{item.label}</span></button>)}
-      <button className={`nav-item ${screen === 'landing' ? 'active' : ''}`} onClick={() => { setScreen('landing'); close() }}><Icon name="external"/><span>Landing Page</span></button>
+      {(authUser?.role || '').trim().toLowerCase() === 'admin' && (
+        <button className={`nav-item ${screen === 'admin' ? 'active' : ''}`} onClick={() => { setScreen('admin'); close() }}>
+          <Icon name="shield"/><span>Admin Portal</span>
+        </button>
+      )}
     </nav>
     <div className="sidebar-bottom">
       <div className="usage-mini">
@@ -228,9 +253,31 @@ function Sidebar({
             <img src={settings.avatar_url} alt={userName} style={{ width: '100%', height: '100%', objectFit: 'cover' }}/>
           ) : initials}
         </span>
-        <span><b>{userName}</b><small>{settings?.role || 'Free plan'}</small></span>
+        <span><b>{userName}</b><small>{userRole}</small></span>
         <Icon name="more"/>
       </div>
+      <button
+        type="button"
+        onClick={onLogout}
+        style={{
+          marginTop: '8px',
+          width: '100%',
+          padding: '8px 10px',
+          borderRadius: '8px',
+          border: '1px solid var(--line)',
+          background: 'var(--surface)',
+          color: 'var(--muted)',
+          fontSize: '12px',
+          fontWeight: 600,
+          cursor: 'pointer',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: '6px'
+        }}
+      >
+        <Icon name="external" size={14}/> Log Out
+      </button>
     </div>
   </aside>
 }
@@ -365,7 +412,6 @@ function Topbar({
         )}
       </div>
 
-      <Button variant="secondary" icon="external" onClick={() => setScreen('landing')}>Landing Page</Button>
       <Button icon="plus" onClick={() => setScreen('create')}>Create New Ad</Button>
     </div>
   </header>
@@ -572,7 +618,7 @@ function CreateAd({
 }) {
   const [analyzed, setAnalyzed] = useState(false)
   const [loading, setLoading] = useState(false)
-  const [urlInput, setUrlInput] = useState(campaign.product.product_url || 'https://auralabs.com/products/aura-pro')
+  const [urlInput, setUrlInput] = useState('')
   const [scrapeError, setScrapeError] = useState<string | null>(null)
 
   const handleAnalyze = async () => {
@@ -1522,7 +1568,9 @@ function Studio({
             onChange={e => setCurrentProjectName(e.target.value)}
             style={{ fontWeight: 700, border: 'none', background: 'transparent', outline: 'none', color: 'var(--ink)' }}
           />
-          <small>AdCraft Banner Engine · {templateId} · {format}</small>
+          <small>
+            Pillow (PIL) Template Engine · {templateId} · {format}
+          </small>
         </span>
       </div>
       <div className="history">
@@ -2026,11 +2074,10 @@ function Studio({
         {/* Banner Engine Info */}
         <div className="prop-section">
           <div className="prop-head"><b>Banner Engine Info</b><Icon name="chevron" size={16}/></div>
-          <div style={{ display: 'grid', gap: '6px', fontSize: '12px', color: 'var(--muted)', marginTop: '8px' }}>
-            <div><b>Template:</b> <span style={{ color: 'var(--ink)', fontWeight: 600 }}>{templateId}</span></div>
+          <div style={{ display: 'grid', gap: '6px', fontSize: '12px', color: 'var(--muted)', marginTop: '10px' }}>
+            <div><b>Style:</b> <span style={{ color: 'var(--ink)', fontWeight: 600 }}>{templateId}</span></div>
             <div><b>Dimensions:</b> {bannerResult?.dimensions ? `${bannerResult.dimensions.width} × ${bannerResult.dimensions.height}` : format}</div>
             <div><b>Angle:</b> {selectedCopy.angle}</div>
-            <div><b>Status:</b> {bannerLoading ? 'Rendering...' : (bannerResult?.generation_status || 'Ready')}</div>
           </div>
         </div>
 
@@ -2263,6 +2310,9 @@ function Projects({
   const [projectsList, setProjectsList] = useState<ProjectData[]>([])
   const [search, setSearch] = useState(initialSearch)
   const [sort, setSort] = useState('newest')
+  const [statusFilter, setStatusFilter] = useState('all')
+  const [templateFilter, setTemplateFilter] = useState('all')
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
   const [activeMenuId, setActiveMenuId] = useState<string | null>(null)
   const [toastMsg, setToastMsg] = useState<string | null>(null)
@@ -2285,14 +2335,39 @@ function Projects({
 
   const loadProjects = async () => {
     setLoading(true)
-    const projs = await getProjects({ q: search, sort })
+    const projs = await getProjects({ q: search, sort, status: statusFilter, template_id: templateFilter })
     setProjectsList(projs)
+    setSelectedIds(prev => prev.filter(id => projs.some(p => p.id === id)))
     setLoading(false)
   }
 
   useEffect(() => {
     loadProjects()
-  }, [search, sort])
+  }, [search, sort, statusFilter, templateFilter])
+
+  const toggleSelect = (id: string, e: React.MouseEvent | React.ChangeEvent) => {
+    e.stopPropagation()
+    setSelectedIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id])
+  }
+
+  const handleBatchStatus = async (newStatus: string) => {
+    if (selectedIds.length === 0) return
+    const count = await batchUpdateProjectStatus(selectedIds, newStatus)
+    showToast(`Updated ${count} project(s) to ${newStatus}.`)
+    setSelectedIds([])
+    loadProjects()
+    onProjectsChanged?.()
+  }
+
+  const handleBatchDelete = async () => {
+    if (selectedIds.length === 0) return
+    if (!window.confirm(`Delete ${selectedIds.length} selected project(s)?`)) return
+    const count = await batchDeleteProjects(selectedIds)
+    showToast(`Deleted ${count} project(s).`)
+    setSelectedIds([])
+    loadProjects()
+    onProjectsChanged?.()
+  }
 
   const handleDelete = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation()
@@ -2339,6 +2414,20 @@ function Projects({
         />
       </div>
       <Button variant="secondary" icon="filter" onClick={loadProjects}>Refresh</Button>
+      <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)} aria-label="Filter by status">
+        <option value="all">All Statuses</option>
+        <option value="Ready">Ready</option>
+        <option value="Draft">Draft</option>
+      </select>
+      <select value={templateFilter} onChange={e => setTemplateFilter(e.target.value)} aria-label="Filter by template">
+        <option value="all">All Templates</option>
+        <option value="product_focus">Product Focus</option>
+        <option value="promotional">Promotional</option>
+        <option value="modern_social">Modern Social</option>
+        <option value="minimal_chic">Minimalist Chic</option>
+        <option value="bold_motion">Bold Movement</option>
+        <option value="fresh_gourmet">Fresh Gourmet</option>
+      </select>
       <select value={sort} onChange={e => setSort(e.target.value)}>
         <option value="newest">Newest first</option>
         <option value="last_modified">Last modified</option>
@@ -2348,6 +2437,31 @@ function Projects({
         <button className={view === 'list' ? 'active' : ''} onClick={() => setView('list')}><Icon name="list"/></button>
       </div>
     </div>
+
+    {selectedIds.length > 0 && (
+      <div style={{
+        display: 'flex',
+        flexWrap: 'wrap',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: '12px',
+        padding: '10px 14px',
+        marginBottom: '16px',
+        borderRadius: '10px',
+        border: '1px solid var(--primary)',
+        background: 'rgba(91, 95, 239, 0.06)'
+      }}>
+        <span style={{ fontSize: '13px', fontWeight: 600 }}>
+          {selectedIds.length} project{selectedIds.length > 1 ? 's' : ''} selected
+        </span>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <Button variant="secondary" onClick={() => handleBatchStatus('Ready')}>Mark Ready</Button>
+          <Button variant="secondary" onClick={() => handleBatchStatus('Draft')}>Mark Draft</Button>
+          <Button variant="secondary" onClick={handleBatchDelete}>Delete Selected</Button>
+          <Button variant="secondary" onClick={() => setSelectedIds([])}>Clear</Button>
+        </div>
+      </div>
+    )}
 
     {loading ? (
       <div style={{ textAlign: 'center', padding: '48px', color: 'var(--muted)' }}>
@@ -2370,6 +2484,23 @@ function Projects({
             style={{ position: 'relative' }}
           >
             <div className="project-cover">
+              <input
+                type="checkbox"
+                checked={selectedIds.includes(p.id)}
+                onChange={(e) => toggleSelect(p.id, e)}
+                onClick={(e) => e.stopPropagation()}
+                aria-label={`Select ${p.name}`}
+                style={{
+                  position: 'absolute',
+                  top: '12px',
+                  left: '12px',
+                  zIndex: 5,
+                  width: '18px',
+                  height: '18px',
+                  cursor: 'pointer',
+                  accentColor: 'var(--primary)'
+                }}
+              />
               <img
                 src={p.banner_base64 || p.banner_url || p.selected_image || p.product_images?.[0] || productImage}
                 alt={p.name}
@@ -3414,10 +3545,241 @@ function Settings({
   </div>
 }
 
+function AdminPortal({
+  authUser,
+  setScreen,
+}: {
+  authUser: AuthUserData
+  setScreen: (s: Screen) => void
+}) {
+  const [overview, setOverview] = useState<AdminOverviewData | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [toastMsg, setToastMsg] = useState<string | null>(null)
+
+  const showToast = (msg: string) => {
+    setToastMsg(msg)
+    window.setTimeout(() => setToastMsg(null), 2500)
+  }
+
+  const isAdmin = (authUser?.role || '').trim().toLowerCase() === 'admin'
+
+  const loadOverview = async () => {
+    setLoading(true)
+    setError('')
+    try {
+      const data = await getAdminOverview()
+      setOverview(data)
+    } catch (err: any) {
+      setError(err.message || 'Unable to load admin telemetry.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    if (isAdmin) {
+      loadOverview()
+    } else {
+      setLoading(false)
+    }
+  }, [isAdmin])
+
+  if (!isAdmin) {
+    return (
+      <div className="page">
+        <div className="panel" style={{ padding: '40px', textAlign: 'center', maxWidth: '520px', margin: '40px auto' }}>
+          <Icon name="shield" size={32}/>
+          <h2 style={{ margin: '12px 0 8px' }}>403 — Admin Access Required</h2>
+          <p style={{ color: 'var(--muted)', marginBottom: '20px' }}>
+            Your current role ({authUser.role}) does not have permission to access the Admin Workstation.
+          </p>
+          <Button onClick={() => setScreen('dashboard')}>Return to Dashboard</Button>
+        </div>
+      </div>
+    )
+  }
+
+  const handleRoleChange = async (userId: string, newRole: string) => {
+    try {
+      await updateAdminUserRole(userId, newRole)
+      showToast(`Updated role to ${newRole}.`)
+      loadOverview()
+    } catch (err: any) {
+      showToast(err.message || 'Failed to update role.')
+    }
+  }
+
+  const handleDeleteUser = async (userId: string, email: string) => {
+    if (!window.confirm(`Remove user ${email} and all their workspace data?`)) return
+    try {
+      await deleteAdminUser(userId)
+      showToast(`Removed user ${email}.`)
+      loadOverview()
+    } catch (err: any) {
+      showToast(err.message || 'Failed to remove user.')
+    }
+  }
+
+  const maxTpl = Math.max(1, ...(overview?.template_distribution.map(t => t.count) || [1]))
+  const maxFmt = Math.max(1, ...(overview?.format_distribution.map(f => f.count) || [1]))
+
+  return (
+    <div className="page">
+      <div className="page-title">
+        <div>
+          <h1>Admin Workstation (RBAC)</h1>
+          <p>System-wide governance analytics, telemetry charts, and role-based user management.</p>
+        </div>
+        <Button variant="secondary" icon="refresh" onClick={loadOverview}>Refresh Telemetry</Button>
+      </div>
+
+      {loading ? (
+        <div style={{ padding: '48px', textAlign: 'center', color: 'var(--muted)' }}>
+          <span className="spinner dark"/> Loading governance telemetry...
+        </div>
+      ) : error ? (
+        <div className="panel" style={{ padding: '24px', color: 'var(--danger)' }}>{error}</div>
+      ) : overview && (
+        <>
+          <div className="kpi-grid">
+            <div className="kpi">
+              <div className="kpi-label">Registered Users</div>
+              <div className="kpi-value">{overview.total_users}</div>
+              <div className="kpi-sub">Multi-tenant accounts</div>
+            </div>
+            <div className="kpi">
+              <div className="kpi-label">Total Campaigns</div>
+              <div className="kpi-value">{overview.total_projects}</div>
+              <div className="kpi-sub">Across all tenants</div>
+            </div>
+            <div className="kpi">
+              <div className="kpi-label">Ads Generated</div>
+              <div className="kpi-value">{overview.total_ads_generated}</div>
+              <div className="kpi-sub">{overview.total_downloads} total exports</div>
+            </div>
+            <div className="kpi">
+              <div className="kpi-label">Active JWT Sessions</div>
+              <div className="kpi-value">{overview.active_sessions}</div>
+              <div className="kpi-sub">Unexpired tokens</div>
+            </div>
+          </div>
+
+          <div className="settings-grid" style={{ marginTop: '20px' }}>
+            <section className="panel settings-panel">
+              <h2>Template Usage Telemetry</h2>
+              <p>Distribution of banner templates across all campaigns.</p>
+              <div style={{ display: 'grid', gap: '12px', marginTop: '12px' }}>
+                {overview.template_distribution.map(item => (
+                  <div key={item.label}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginBottom: '4px' }}>
+                      <b>{item.label}</b>
+                      <span>{item.count}</span>
+                    </div>
+                    <div style={{ height: '8px', background: 'var(--bg)', borderRadius: '999px', overflow: 'hidden' }}>
+                      <div style={{ width: `${Math.round((item.count / maxTpl) * 100)}%`, height: '100%', background: 'var(--primary)', borderRadius: '999px' }}/>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            <section className="panel settings-panel">
+              <h2>Format & Status Governance</h2>
+              <p>Platform aspect ratios and campaign readiness breakdown.</p>
+              <div style={{ display: 'grid', gap: '12px', marginTop: '12px' }}>
+                {overview.format_distribution.map(item => (
+                  <div key={item.label}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginBottom: '4px' }}>
+                      <b>{item.label}</b>
+                      <span>{item.count}</span>
+                    </div>
+                    <div style={{ height: '8px', background: 'var(--bg)', borderRadius: '999px', overflow: 'hidden' }}>
+                      <div style={{ width: `${Math.round((item.count / maxFmt) * 100)}%`, height: '100%', background: '#10b981', borderRadius: '999px' }}/>
+                    </div>
+                  </div>
+                ))}
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '8px' }}>
+                  {overview.status_breakdown.map(s => (
+                    <Badge key={s.label} tone={s.label === 'Ready' ? 'green' : 'orange'}>
+                      {s.label}: {s.count}
+                    </Badge>
+                  ))}
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <section className="panel settings-panel" style={{ marginTop: '20px' }}>
+            <h2>User Accounts & RBAC Management</h2>
+            <p>Assign roles or remove tenant accounts.</p>
+            <div style={{ overflowX: 'auto', marginTop: '12px' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
+                <thead>
+                  <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--line)', color: 'var(--muted)' }}>
+                    <th style={{ padding: '10px 8px' }}>Name</th>
+                    <th style={{ padding: '10px 8px' }}>Email</th>
+                    <th style={{ padding: '10px 8px' }}>Projects</th>
+                    <th style={{ padding: '10px 8px' }}>Role (RBAC)</th>
+                    <th style={{ padding: '10px 8px' }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {overview.users.map(u => (
+                    <tr key={u.id} style={{ borderBottom: '1px solid var(--line)' }}>
+                      <td style={{ padding: '10px 8px', fontWeight: 600 }}>{u.full_name}</td>
+                      <td style={{ padding: '10px 8px', color: 'var(--muted)' }}>{u.email}</td>
+                      <td style={{ padding: '10px 8px' }}>{u.project_count}</td>
+                      <td style={{ padding: '10px 8px' }}>
+                        <select
+                          value={u.role}
+                          onChange={(e) => handleRoleChange(u.id, e.target.value)}
+                          disabled={u.id === authUser.id}
+                          style={{ padding: '6px 8px', borderRadius: '8px', border: '1px solid var(--line)', fontSize: '12px' }}
+                        >
+                          <option value="Admin">Admin</option>
+                          <option value="Marketing Manager">Marketing Manager</option>
+                          <option value="Brand Strategist">Brand Strategist</option>
+                          <option value="Designer">Designer</option>
+                          <option value="Agency Owner">Agency Owner</option>
+                        </select>
+                      </td>
+                      <td style={{ padding: '10px 8px' }}>
+                        <Button
+                          variant="secondary"
+                          disabled={u.id === authUser.id}
+                          onClick={() => handleDeleteUser(u.id, u.email)}
+                        >
+                          Remove
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </>
+      )}
+
+      {toastMsg && (
+        <div className="toast" style={{ position: 'fixed', bottom: '24px', right: '24px', zIndex: 100 }}>
+          <span><Icon name="check"/></span>
+          <div><b>Admin Portal</b><p>{toastMsg}</p></div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function App() {
   const [screen, setScreen] = useState<Screen>('landing')
   const [menu, setMenu] = useState(false)
   const [projectSearchQuery, setProjectSearchQuery] = useState('')
+  const [authToken, setAuthToken] = useState<string | null>(null)
+  const [authUser, setAuthUser] = useState<AuthUserData | null>(null)
+  const [authReady, setAuthReady] = useState(false)
+  const [initialAuthMode, setInitialAuthMode] = useState<'login' | 'signup' | null>(null)
 
   // End-to-end Campaign State
   const [product, setProduct] = useState<ScrapedProductData>(defaultProduct)
@@ -3480,20 +3842,111 @@ export default function App() {
 
   useEffect(() => {
     refreshAllData()
-    // Respect query params from /landing route (e.g., ?screen=studio&template=bold_motion)
-    try {
-      const params = new URLSearchParams(window.location.search)
-      const qScreen = params.get('screen') as Screen | null
-      const qTemplate = params.get('template')
-      if (qTemplate) {
-        setTemplateId(qTemplate)
-        setScreen('studio')
-        setTimeout(() => triggerBannerGeneration({ template_id: qTemplate }), 150)
-      } else if (qScreen && ['dashboard', 'create', 'copies', 'studio', 'projects', 'templates', 'brand', 'settings', 'landing'].includes(qScreen)) {
-        setScreen(qScreen)
+
+    const initAuthAndRoute = async () => {
+      let validUser: AuthUserData | null = null
+      try {
+        const storedToken = localStorage.getItem(AUTH_TOKEN_KEY)
+        const storedUserRaw = localStorage.getItem(AUTH_USER_KEY)
+        if (storedToken && storedUserRaw) {
+          setAuthToken(storedToken)
+          setAuthUser(JSON.parse(storedUserRaw))
+          const verified = await getCurrentUser(storedToken)
+          if (verified) {
+            validUser = verified
+            setAuthUser(verified)
+            localStorage.setItem(AUTH_USER_KEY, JSON.stringify(verified))
+          } else {
+            localStorage.removeItem(AUTH_TOKEN_KEY)
+            localStorage.removeItem(AUTH_USER_KEY)
+            setAuthToken(null)
+            setAuthUser(null)
+          }
+        }
+      } catch {
+        setAuthToken(null)
+        setAuthUser(null)
+      } finally {
+        setAuthReady(true)
       }
-    } catch {}
+
+      // Respect query params from /landing route (e.g., ?screen=dashboard or ?screen=studio&template=bold_motion)
+      try {
+        const params = new URLSearchParams(window.location.search)
+        const qScreen = params.get('screen') as Screen | null
+        const qTemplate = params.get('template')
+        const qAuth = params.get('auth') as 'login' | 'signup' | null
+
+        if (qAuth === 'login' || qAuth === 'signup') {
+          setInitialAuthMode(qAuth)
+        }
+
+        if (!validUser) {
+          if (qScreen && qScreen !== 'landing') {
+            setInitialAuthMode('login')
+          }
+          setScreen('landing')
+          return
+        }
+
+        if (qTemplate) {
+          setTemplateId(qTemplate)
+          setScreen('studio')
+          setTimeout(() => triggerBannerGeneration({ template_id: qTemplate }), 150)
+        } else if (qScreen && ['dashboard', 'create', 'copies', 'studio', 'projects', 'templates', 'brand', 'settings', 'landing'].includes(qScreen)) {
+          setScreen(qScreen)
+        }
+      } catch {}
+    }
+
+    initAuthAndRoute()
   }, [])
+
+  // Gate all workspace screens behind authentication
+  useEffect(() => {
+    if (authReady && !authUser && screen !== 'landing') {
+      setInitialAuthMode('login')
+      setScreen('landing')
+    }
+  }, [authReady, authUser, screen])
+
+  const handleAuthSuccess = async (
+    res: AuthResponseData,
+    redirectTarget: 'dashboard' | 'create' | { template: string } = 'dashboard'
+  ) => {
+    setAuthToken(res.token)
+    setAuthUser(res.user)
+    setInitialAuthMode(null)
+    try {
+      localStorage.setItem(AUTH_TOKEN_KEY, res.token)
+      localStorage.setItem(AUTH_USER_KEY, JSON.stringify(res.user))
+    } catch {}
+    await refreshAllData()
+
+    if (typeof redirectTarget === 'object' && redirectTarget.template) {
+      setTemplateId(redirectTarget.template)
+      setScreen('studio')
+      triggerBannerGeneration({ template_id: redirectTarget.template })
+    } else if (redirectTarget === 'create') {
+      if (settings?.default_format) setFormat(settings.default_format)
+      if (settings?.default_template) setTemplateId(settings.default_template)
+      setScreen('create')
+    } else {
+      setScreen('dashboard')
+    }
+  }
+
+  const handleLogout = async () => {
+    await logoutAccount(authToken)
+    setAuthToken(null)
+    setAuthUser(null)
+    setInitialAuthMode(null)
+    try {
+      localStorage.removeItem(AUTH_TOKEN_KEY)
+      localStorage.removeItem(AUTH_USER_KEY)
+    } catch {}
+    setScreen('landing')
+  }
 
   const [hiddenLayers, setHiddenLayers] = useState<string[]>([])
   const [customColors, setCustomColors] = useState<string[]>([])
@@ -3667,16 +4120,17 @@ export default function App() {
   }
 
   const title = useMemo(() => {
+    if (screen === 'admin') return 'Admin Workstation'
     return navItems.find(x => x.id === screen)?.label || (screen === 'copies' ? 'Ad Copy Generator' : 'Banner Studio')
   }, [screen])
 
-  if (screen === 'studio') {
-    return <Studio setScreen={setScreen} campaign={campaignProps} onProjectSaved={refreshAllData}/>
-  }
-
-  if (screen === 'landing') {
+  if (screen === 'landing' || !authUser) {
     return (
       <LandingPage
+        authUser={authUser}
+        initialAuthMode={initialAuthMode}
+        onAuthSuccess={handleAuthSuccess}
+        onLogout={handleLogout}
         onStartGenerator={() => {
           if (settings?.default_format) setFormat(settings.default_format)
           if (settings?.default_template) setTemplateId(settings.default_template)
@@ -3688,6 +4142,10 @@ export default function App() {
     )
   }
 
+  if (screen === 'studio') {
+    return <Studio setScreen={setScreen} campaign={campaignProps} onProjectSaved={refreshAllData}/>
+  }
+
   return (
     <div className="app-shell">
       <Sidebar
@@ -3697,6 +4155,8 @@ export default function App() {
         close={() => setMenu(false)}
         stats={stats}
         settings={settings}
+        authUser={authUser}
+        onLogout={handleLogout}
       />
       {menu && <div className="mobile-scrim" onClick={() => setMenu(false)}/>}
       <div className="main-shell">
@@ -3737,6 +4197,7 @@ export default function App() {
             />
           )}
           {screen === 'billing' && <Billing/>}
+          {screen === 'admin' && <AdminPortal authUser={authUser} setScreen={setScreen}/>}
           {screen === 'settings' && (
             <Settings
               key="settings"

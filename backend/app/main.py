@@ -16,6 +16,8 @@ from .api.brand_kit import router as brand_kit_router
 from .api.settings import router as settings_router
 from .api.notifications import router as notifications_router
 from .api.analytics import router as analytics_router
+from .api.auth import router as auth_router
+from .api.admin import router as admin_router
 
 # Initialize database schema
 init_db()
@@ -37,6 +39,17 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["X-XSS-Protection"] = "1; mode=block"
+    response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
+    return response
+
 # Mount static directory for generated banners and uploads
 app.mount("/static", StaticFiles(directory=str(settings.STATIC_DIR)), name="static")
 
@@ -50,6 +63,8 @@ app.include_router(brand_kit_router, prefix=settings.API_V1_STR)
 app.include_router(settings_router, prefix=settings.API_V1_STR)
 app.include_router(notifications_router, prefix=settings.API_V1_STR)
 app.include_router(analytics_router, prefix=settings.API_V1_STR)
+app.include_router(auth_router, prefix=settings.API_V1_STR)
+app.include_router(admin_router, prefix=settings.API_V1_STR)
 
 # Custom Validation Error Handler
 @app.exception_handler(RequestValidationError)
@@ -86,7 +101,8 @@ def root():
             "brand_kit": "/api/brand-kit",
             "settings": "/api/settings",
             "notifications": "/api/notifications",
-            "analytics": "/api/analytics/dashboard"
+            "analytics": "/api/analytics/dashboard",
+            "auth": "/api/auth"
         }
     }
 
@@ -95,5 +111,5 @@ def health_check():
     return {
         "status": "healthy",
         "environment": settings.ENVIRONMENT,
-        "gemini_api_configured": bool(settings.GEMINI_API_KEY)
+        "gemini_api_configured": bool(settings.GEMINI_API_KEY),
     }

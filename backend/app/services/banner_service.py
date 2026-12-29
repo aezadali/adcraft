@@ -109,7 +109,10 @@ class BannerService:
             "hidden_layers": req.hidden_layers or []
         }
 
-        # 5. Render Banner Image
+        # 5. Render Banner Image (Pillow Template Engine)
+        engine_used = "pillow_template"
+        model_used: Optional[str] = None
+        response_message = f"Banner successfully generated with {template.name} ({dim_key})"
         try:
             rendered_img = template.render(render_data, width, height)
         except Exception as e:
@@ -153,7 +156,9 @@ class BannerService:
             aspect_ratio=dim_info.aspect_ratio,
             file_format="PNG",
             file_size_bytes=file_size,
-            created_at=datetime.utcnow().isoformat()
+            created_at=datetime.utcnow().isoformat(),
+            engine_used=engine_used,
+            model_used=model_used
         )
 
         # 9. Record generation event in analytics and notifications
@@ -168,7 +173,9 @@ class BannerService:
             dimensions={"width": width, "height": height, "aspect_ratio": dim_info.aspect_ratio},
             metadata=metadata,
             generation_status="completed",
-            message=f"Banner successfully generated with {template.name} ({dim_key})"
+            engine_used=engine_used,
+            model_used=model_used,
+            message=response_message
         )
 
     def generate_multiple_banners(self, req: MultiBannerGenerateRequest) -> MultiBannerGenerateResponse:

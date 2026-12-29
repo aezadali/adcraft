@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import List, Optional, Dict, Any
 from ..db.database import get_connection
 from ..models.schemas import ProjectCreate, ProjectUpdate, ProjectResponse
+from .security import sanitize_text
 
 class ProjectService:
     def _row_to_response(self, row) -> ProjectResponse:
@@ -33,16 +34,29 @@ class ProjectService:
             updated_at=row["updated_at"]
         )
 
-    def list_projects(self, query: Optional[str] = None, sort_by: Optional[str] = "newest") -> List[ProjectResponse]:
+    def list_projects(
+        self,
+        query: Optional[str] = None,
+        sort_by: Optional[str] = "newest",
+        user_id: str = "default",
+        status_filter: Optional[str] = None,
+        template_filter: Optional[str] = None,
+    ) -> List[ProjectResponse]:
         conn = get_connection()
         cursor = conn.cursor()
 
-        sql = "SELECT * FROM projects"
-        params = []
+        sql = "SELECT * FROM projects WHERE user_id = ?"
+        params = [user_id]
         if query and query.strip():
             q = f"%{query.strip().lower()}%"
-            sql += " WHERE LOWER(name) LIKE ? OR LOWER(product_name) LIKE ? OR LOWER(brand) LIKE ?"
+            sql += " AND (LOWER(name) LIKE ? OR LOWER(product_name) LIKE ? OR LOWER(brand) LIKE ?)"
             params.extend([q, q, q])
+        if status_filter and status_filter.strip() and status_filter.lower() != "all":
+            sql += " AND LOWER(status) = ?"
+            params.append(status_filter.strip().lower())
+        if template_filter and template_filter.strip() and template_filter.lower() != "all":
+            sql += " AND selected_template_id = ?"
+            params.append(template_filter.strip())
 
         if sort_by == "newest":
             sql += " ORDER BY created_at DESC"
@@ -57,17 +71,20 @@ class ProjectService:
         conn.close()
         return projects
 
-    def get_project(self, project_id: str) -> Optional[ProjectResponse]:
+    def get_project(self, project_id: str, user_id: Optional[str] = None) -> Optional[ProjectResponse]:
         conn = get_connection()
         cursor = conn.cursor()
-        cursor.execute("SELECT * FROM projects WHERE id = ?", (project_id,))
+        if user_id:
+            cursor.execute("SELECT * FROM projects WHERE id = ? AND user_id = ?", (project_id, user_id))
+        else:
+            cursor.execute("SELECT * FROM projects WHERE id = ?", (project_id,))
         row = cursor.fetchone()
         conn.close()
         if not row:
             return None
         return self._row_to_response(row)
 
-    def create_project(self, data: ProjectCreate) -> ProjectResponse:
+    def create_project(self, data: ProjectCreate, user_id: str = "default") -> ProjectResponse:
         conn = get_connection()
         cursor = conn.cursor()
         proj_id = f"proj_{uuid.uuid4().hex[:10]}"
@@ -75,19 +92,20 @@ class ProjectService:
 
         cursor.execute("""
         INSERT INTO projects (
-            id, name, product_url, product_name, brand, price, product_description,
+            id, user_id, name, product_url, product_name, brand, price, product_description,
             product_features, product_images, selected_image, target_audience, brand_tone,
             generated_copies, selected_copy_index, selected_template_id, selected_format,
             banner_id, banner_url, banner_base64, status, downloads_count, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
         """, (
             proj_id,
-            data.name,
+            user_id,
+            sanitize_text(data.name, 160),
             data.product_url or "",
-            data.product_name,
-            data.brand or "",
+            sanitize_text(data.product_name, 200),
+            sanitize_text(data.brand or "", 120),
             data.price or "",
-            data.product_description or "",
+            sanitize_text(data.product_description or "", 2000),
             json.dumps(data.product_features or []),
             json.dumps(data.product_images or []),
             data.selected_image or "",
@@ -108,19 +126,22 @@ class ProjectService:
         # Record notification
         notif_id = str(uuid.uuid4())
         cursor.execute("""
-        INSERT INTO notifications (id, type, title, message, read, link, created_at)
-        VALUES (?, 'project_saved', 'Project Saved', ?, 0, '/projects', ?)
-        """, (notif_id, f"Project '{data.name}' was saved successfully.", now))
+        INSERT INTO notifications (id, user_id, type, title, message, read, link, created_at)
+        VALUES (?, ?, 'project_saved', 'Project Saved', ?, 0, '/projects', ?)
+        """, (notif_id, user_id, f"Project '{data.name}' was saved successfully.", now))
 
         conn.commit()
         conn.close()
 
-        return self.get_project(proj_id)
+        return self.get_project(proj_id, user_id=user_id)
 
-    def update_project(self, project_id: str, data: ProjectUpdate) -> Optional[ProjectResponse]:
+    def update_project(self, project_id: str, data: ProjectUpdate, user_id: Optional[str] = None) -> Optional[ProjectResponse]:
         conn = get_connection()
         cursor = conn.cursor()
-        cursor.execute("SELECT * FROM projects WHERE id = ?", (project_id,))
+        if user_id:
+            cursor.execute("SELECT * FROM projects WHERE id = ? AND user_id = ?", (project_id, user_id))
+        else:
+            cursor.execute("SELECT * FROM projects WHERE id = ?", (project_id,))
         if not cursor.fetchone():
             conn.close()
             return None
@@ -175,10 +196,10 @@ class ProjectService:
         conn.commit()
         conn.close()
 
-        return self.get_project(project_id)
+        return self.get_project(project_id, user_id=user_id)
 
-    def duplicate_project(self, project_id: str) -> Optional[ProjectResponse]:
-        original = self.get_project(project_id)
+    def duplicate_project(self, project_id: str, user_id: str = "default") -> Optional[ProjectResponse]:
+        original = self.get_project(project_id, user_id=user_id)
         if not original:
             return None
 
@@ -203,16 +224,50 @@ class ProjectService:
             banner_base64=original.banner_base64,
             status=original.status
         )
-        return self.create_project(new_data)
+        return self.create_project(new_data, user_id=user_id)
 
-    def delete_project(self, project_id: str) -> bool:
+    def delete_project(self, project_id: str, user_id: Optional[str] = None) -> bool:
         conn = get_connection()
         cursor = conn.cursor()
-        cursor.execute("DELETE FROM projects WHERE id = ?", (project_id,))
+        if user_id:
+            cursor.execute("DELETE FROM projects WHERE id = ? AND user_id = ?", (project_id, user_id))
+        else:
+            cursor.execute("DELETE FROM projects WHERE id = ?", (project_id,))
         deleted = cursor.rowcount > 0
         conn.commit()
         conn.close()
         return deleted
+
+    def batch_delete_projects(self, project_ids: List[str], user_id: str = "default") -> int:
+        if not project_ids:
+            return 0
+        conn = get_connection()
+        cursor = conn.cursor()
+        placeholders = ",".join("?" for _ in project_ids)
+        cursor.execute(
+            f"DELETE FROM projects WHERE user_id = ? AND id IN ({placeholders})",
+            [user_id, *project_ids],
+        )
+        deleted = cursor.rowcount
+        conn.commit()
+        conn.close()
+        return deleted
+
+    def batch_update_status(self, project_ids: List[str], new_status: str, user_id: str = "default") -> int:
+        if not project_ids:
+            return 0
+        conn = get_connection()
+        cursor = conn.cursor()
+        now = datetime.utcnow().isoformat()
+        placeholders = ",".join("?" for _ in project_ids)
+        cursor.execute(
+            f"UPDATE projects SET status = ?, updated_at = ? WHERE user_id = ? AND id IN ({placeholders})",
+            [new_status, now, user_id, *project_ids],
+        )
+        updated = cursor.rowcount
+        conn.commit()
+        conn.close()
+        return updated
 
     def record_download(self, banner_id: str, project_id: Optional[str] = None, fmt: Optional[str] = "PNG"):
         conn = get_connection()

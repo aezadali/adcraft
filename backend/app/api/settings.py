@@ -1,22 +1,23 @@
 import uuid
 from pathlib import Path
-from fastapi import APIRouter, HTTPException, UploadFile, File, status
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, status
 from ..models.schemas import SettingsUpdate, SettingsResponse
 from ..services.settings_service import settings_service
 from ..config import settings
+from .auth import get_optional_user_id
 
 router = APIRouter(prefix="/settings", tags=["Application Settings"])
 
 @router.get("", response_model=SettingsResponse, summary="Get user and workspace settings")
-def get_settings():
-    return settings_service.get_settings()
+def get_settings(user_id: str = Depends(get_optional_user_id)):
+    return settings_service.get_settings(user_id=user_id)
 
 @router.put("", response_model=SettingsResponse, summary="Update user and workspace settings")
-def update_settings(payload: SettingsUpdate):
-    return settings_service.update_settings(payload)
+def update_settings(payload: SettingsUpdate, user_id: str = Depends(get_optional_user_id)):
+    return settings_service.update_settings(payload, user_id=user_id)
 
 @router.post("/avatar", response_model=SettingsResponse, summary="Upload user profile avatar image")
-async def upload_avatar(file: UploadFile = File(...)):
+async def upload_avatar(file: UploadFile = File(...), user_id: str = Depends(get_optional_user_id)):
     content_type = file.content_type or ""
     fname = (file.filename or "").lower()
     valid_types = ["image/png", "image/jpeg", "image/jpg", "image/webp"]
@@ -41,8 +42,8 @@ async def upload_avatar(file: UploadFile = File(...)):
         f.write(contents)
 
     avatar_url = f"/static/uploads/{filename}"
-    return settings_service.update_settings(SettingsUpdate(avatar_url=avatar_url))
+    return settings_service.update_settings(SettingsUpdate(avatar_url=avatar_url), user_id=user_id)
 
 @router.delete("/avatar", response_model=SettingsResponse, summary="Remove user profile avatar image")
-def remove_avatar():
-    return settings_service.update_settings(SettingsUpdate(avatar_url=""))
+def remove_avatar(user_id: str = Depends(get_optional_user_id)):
+    return settings_service.update_settings(SettingsUpdate(avatar_url=""), user_id=user_id)

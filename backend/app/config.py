@@ -28,6 +28,10 @@ class Settings:
     
     # Security & External APIs
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
+    GEMINI_TEXT_MODEL: str = os.getenv("GEMINI_TEXT_MODEL", "gemini-3.5-flash-lite")
+    JWT_SECRET: str = os.getenv("JWT_SECRET", "adcraft-ai-dev-jwt-secret-key-2026")
+    JWT_ALGORITHM: str = "HS256"
+    JWT_EXPIRATION_HOURS: int = 24 * 7
     
     # CORS
     CORS_ORIGINS: list = [

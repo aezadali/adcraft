@@ -1,11 +1,16 @@
 'use client'
 
 import React, { useState, useRef, useEffect } from 'react'
+import { AuthUserData, AuthResponseData, loginAccount, signupAccount } from '@/lib/api'
 
 interface LandingPageProps {
   onStartGenerator: () => void
   onOpenDashboard?: () => void
   onSelectTemplate?: (templateId: string) => void
+  authUser?: AuthUserData | null
+  onAuthSuccess?: (res: AuthResponseData, redirectTarget?: 'dashboard' | 'create' | { template: string }) => void
+  onLogout?: () => void
+  initialAuthMode?: 'login' | 'signup' | null
 }
 
 const VIBRANT_PALETTE = [
@@ -16,10 +21,10 @@ const VIBRANT_PALETTE = [
 
 function GiggleLetter({
   char,
-  totalIndex
+  totalIndex = 0
 }: {
   char: string
-  totalIndex: number
+  totalIndex?: number
 }) {
   const [activeColor, setActiveColor] = useState<string | null>(null)
   const [isGiggling, setIsGiggling] = useState(false)
@@ -128,71 +133,81 @@ const COOLORS_FEATURE_CARDS = [
   }
 ]
 
-const TEMPLATE_SHOWCASE = [
-  {
-    id: 'product_focus',
-    name: 'Product Focus',
-    category: 'Electronics & Hardware',
-    desc: 'Floating spotlight hero with concentric radar rings, dot-grid backdrop, feature chip, and glassmorphic dock.',
-    badge: 'Popular',
-    ratio: '1:1 Square'
-  },
-  {
-    id: 'promotional',
-    name: 'Promotional Offer',
-    category: 'E-commerce & Flash Sales',
-    desc: 'High-energy diagonal poster with top ticker ribbon, tilted sticker card, and starburst price seal.',
-    badge: 'High Conversion',
-    ratio: '1:1 Square'
-  },
-  {
-    id: 'modern_social',
-    name: 'Modern Social',
-    category: 'Lifestyle & D2C',
-    desc: 'Modular neo-brutalist bento grid featuring a vibrant lime headline tile, rating badge, and bold action bar.',
-    badge: 'Trending',
-    ratio: '9:16 Story'
-  },
-  {
-    id: 'minimal_chic',
-    name: 'Minimalist Chic',
-    category: 'Fashion & Luxury',
-    desc: 'Luxury magazine editorial with double hairline border, corner ticks, Georgia serif copy, and arched window.',
-    badge: 'Premium',
-    ratio: '1:1 Square'
-  },
-  {
-    id: 'bold_motion',
-    name: 'Bold Movement',
-    category: 'Sports & Activewear',
-    desc: 'High-octane athletic layout with ghost watermark type, angled speed slashes, and razor-sharp skewed CTA.',
-    badge: 'Dynamic',
-    ratio: '1.91:1 Feed'
-  },
-  {
-    id: 'fresh_gourmet',
-    name: 'Fresh Gourmet',
-    category: 'Food, Beverage & Wellness',
-    desc: 'Artisan organic poster with warm parchment card, circular medallion photo, and dashed golden halo ring.',
-    badge: 'Artisan',
-    ratio: '1:1 Square'
-  }
-]
-
 export default function LandingPage({
   onStartGenerator,
   onOpenDashboard,
-  onSelectTemplate
+  onSelectTemplate,
+  authUser = null,
+  onAuthSuccess,
+  onLogout,
+  initialAuthMode = null
 }: LandingPageProps) {
   const line1 = "Make something"
   const line2 = "adcraftful!"
+
+  const [authModal, setAuthModal] = useState<'login' | 'signup' | null>(initialAuthMode)
+  const [pendingTarget, setPendingTarget] = useState<'dashboard' | 'create' | { template: string }>('dashboard')
+  const [fullName, setFullName] = useState('')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [role, setRole] = useState('Marketing Manager')
+  const [showPass, setShowPass] = useState(false)
+  const [authLoading, setAuthLoading] = useState(false)
+  const [authError, setAuthError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (initialAuthMode && !authUser) {
+      setAuthModal(initialAuthMode)
+    }
+  }, [initialAuthMode, authUser])
+
+  const openAuth = (mode: 'login' | 'signup', target: 'dashboard' | 'create' | { template: string } = 'dashboard') => {
+    setAuthError(null)
+    setPendingTarget(target)
+    setAuthModal(mode)
+  }
+
+  const requireAuthThen = (target: 'dashboard' | 'create' | { template: string }, action: () => void) => {
+    if (authUser) {
+      action()
+      return
+    }
+    openAuth('login', target)
+  }
+
+  const handleAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setAuthError(null)
+    setAuthLoading(true)
+    try {
+      const res = authModal === 'signup'
+        ? await signupAccount({ full_name: fullName, email, password, role })
+        : await loginAccount({ email, password })
+
+      setAuthModal(null)
+      setPassword('')
+      if (onAuthSuccess) {
+        onAuthSuccess(res, pendingTarget)
+      } else if (onOpenDashboard) {
+        onOpenDashboard()
+      }
+    } catch (err: any) {
+      setAuthError(err?.message || 'Authentication failed. Please try again.')
+    } finally {
+      setAuthLoading(false)
+    }
+  }
+
+  const userInitials = authUser?.full_name
+    ? authUser.full_name.split(' ').filter(Boolean).slice(0, 2).map(p => p[0].toUpperCase()).join('')
+    : 'AA'
 
   return (
     <div className="landing-root">
       {/* 1. COOLORS-STYLE TOP NAVIGATION */}
       <header className="landing-nav">
         <div className="landing-nav-inner">
-          <div className="landing-brand" onClick={onOpenDashboard} style={{ cursor: 'pointer' }}>
+          <div className="landing-brand" onClick={() => requireAuthThen('dashboard', () => onOpenDashboard?.())} style={{ cursor: 'pointer' }}>
             <img src="/logo.png" alt="AdCraft AI" className="landing-logo-img" />
           </div>
 
@@ -200,7 +215,6 @@ export default function LandingPage({
             <a href="#generator">Generator</a>
             <a href="#how-it-works">How It Works</a>
             <a href="#features">Features</a>
-            <a href="#templates">Templates</a>
             <a href="#academic">FYP & Research</a>
           </nav>
 
@@ -210,15 +224,33 @@ export default function LandingPage({
               <span>PTUT & ASTC FYP</span>
             </div>
 
-            {onOpenDashboard && (
-              <button className="landing-btn-secondary" onClick={onOpenDashboard}>
-                Dashboard
-              </button>
+            {authUser ? (
+              <>
+                <span className="landing-user-chip" title={authUser.email}>
+                  <span className="landing-user-avatar">{userInitials}</span>
+                  <span>{authUser.full_name.split(' ')[0]}</span>
+                </span>
+                {onOpenDashboard && (
+                  <button className="landing-btn-secondary" onClick={onOpenDashboard}>
+                    Dashboard
+                  </button>
+                )}
+                {onLogout && (
+                  <button className="landing-btn-secondary" onClick={onLogout}>
+                    Log Out
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                <button className="landing-btn-secondary" onClick={() => openAuth('login', 'dashboard')}>
+                  Log In
+                </button>
+                <button className="landing-btn-primary" onClick={() => openAuth('signup', 'dashboard')}>
+                  <span>Sign Up</span>
+                </button>
+              </>
             )}
-
-            <button className="landing-btn-primary" onClick={onStartGenerator}>
-              <span>Start the Generator!</span>
-            </button>
           </div>
         </div>
       </header>
@@ -240,7 +272,7 @@ export default function LandingPage({
         </p>
 
         <div className="landing-hero-ctas">
-          <button className="landing-cta-primary" onClick={onStartGenerator}>
+          <button className="landing-cta-primary" onClick={() => requireAuthThen('create', onStartGenerator)}>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
               <path d="m12 3-1.2 3.3L7.5 7.5l3.3 1.2L12 12l1.2-3.3 3.3-1.2-3.3-1.2L12 3Z"/>
               <path d="m19 14-.8 2.2L16 17l2.2.8L19 20l.8-2.2L22 17l-2.2-.8L19 14Z"/>
@@ -248,14 +280,6 @@ export default function LandingPage({
             </svg>
             <span>Start the Generator!</span>
           </button>
-
-          <a href="#templates" className="landing-cta-secondary">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <rect x="3" y="3" width="18" height="18" rx="2"/>
-              <path d="M3 9h18M9 21V9"/>
-            </svg>
-            <span>Explore 6 Templates</span>
-          </a>
         </div>
 
         {/* 3. COOLORS-STYLE "MAKE SOMETHING ADCRAFTFUL!" GIGGLE SECTION */}
@@ -399,9 +423,13 @@ export default function LandingPage({
                 color: card.textColor
               }}
               onClick={() => {
-                if (idx === 2 && onSelectTemplate) onSelectTemplate('product_focus')
-                else if (idx >= 4 && onOpenDashboard) onOpenDashboard()
-                else onStartGenerator()
+                if (idx === 2 && onSelectTemplate) {
+                  requireAuthThen({ template: 'product_focus' }, () => onSelectTemplate('product_focus'))
+                } else if (idx >= 4 && onOpenDashboard) {
+                  requireAuthThen('dashboard', onOpenDashboard)
+                } else {
+                  requireAuthThen('create', onStartGenerator)
+                }
               }}
             >
               <h3 style={{ color: card.headingColor }}>{card.title}</h3>
@@ -415,48 +443,7 @@ export default function LandingPage({
         </div>
       </section>
 
-      {/* 7. TEMPLATE CATALOG SHOWCASE */}
-      <section className="landing-section" id="templates">
-        <div className="section-head">
-          <span className="section-pill">TEMPLATES</span>
-          <h2>Curated templates for every marketing goal</h2>
-          <p>Select any template and start generating multi-variant creatives immediately.</p>
-        </div>
-
-        <div className="template-showcase-grid">
-          {TEMPLATE_SHOWCASE.map((t) => (
-            <div className="template-card-preview" key={t.id}>
-              <div className="template-card-head">
-                <span className="template-badge">{t.badge}</span>
-                <span className="template-ratio">{t.ratio}</span>
-              </div>
-              <div className="template-visual-thumb">
-                <img
-                  src={`/templates/${t.id}.png`}
-                  alt={`${t.name} template preview`}
-                  className="template-thumb-img"
-                />
-              </div>
-              <div className="template-card-body">
-                <h4>{t.name}</h4>
-                <small>{t.category}</small>
-                <p>{t.desc}</p>
-                <button
-                  className="template-select-cta"
-                  onClick={() => {
-                    if (onSelectTemplate) onSelectTemplate(t.id)
-                    else onStartGenerator()
-                  }}
-                >
-                  Use Template →
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* 8. COOLORS-STYLE BIG CLOSING CTA */}
+      {/* 7. COOLORS-STYLE BIG CLOSING CTA */}
       <section className="landing-closing-cta">
         <div className="closing-cta-box">
           <div className="closing-content">
@@ -466,12 +453,21 @@ export default function LandingPage({
               Join the new generation of automated advertising. Generate 10 copy angles and social banners in seconds.
             </p>
             <div className="closing-actions">
-              <button className="landing-cta-primary large" onClick={onStartGenerator}>
-                <span>Start the Generator — It&apos;s Free!</span>
+              <button
+                className="landing-cta-primary large"
+                onClick={() => authUser ? onStartGenerator() : openAuth('signup', 'dashboard')}
+              >
+                <span>{authUser ? "Start the Generator — It's Free!" : 'Create Free Account →'}</span>
               </button>
-              {onOpenDashboard && (
-                <button className="landing-cta-secondary large" onClick={onOpenDashboard}>
-                  <span>Explore Workspace</span>
+              {authUser ? (
+                onOpenDashboard && (
+                  <button className="landing-cta-secondary large" onClick={onOpenDashboard}>
+                    <span>Explore Workspace</span>
+                  </button>
+                )
+              ) : (
+                <button className="landing-cta-secondary large" onClick={() => openAuth('login', 'dashboard')}>
+                  <span>Log In to Dashboard</span>
                 </button>
               )}
             </div>
@@ -500,7 +496,7 @@ export default function LandingPage({
 
           <div className="footer-col">
             <h4>Generator</h4>
-            <a href="#generator" onClick={onStartGenerator}>Launch Generator</a>
+            <a href="#generator" onClick={(e) => { e.preventDefault(); requireAuthThen('create', onStartGenerator) }}>Launch Generator</a>
             <a href="#templates">Browse Templates</a>
             <a href="#how-it-works">How It Works</a>
             <a href="#features">Features</a>
@@ -529,6 +525,131 @@ export default function LandingPage({
           <p>© 2026 AdCraft AI. Final Year Project · Punjab Tianjin University of Technology (PTUT) & ASTC. All rights reserved.</p>
         </div>
       </footer>
+      {/* AUTH MODAL (LOGIN / SIGNUP) */}
+      {authModal && (
+        <div className="auth-modal-backdrop" onClick={() => setAuthModal(null)}>
+          <div className="auth-modal-card" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="auth-modal-close"
+              onClick={() => setAuthModal(null)}
+              aria-label="Close authentication modal"
+            >
+              ✕
+            </button>
+
+            <div className="auth-modal-head">
+              <img src="/logo.png" alt="AdCraft AI" className="auth-modal-logo" />
+              <h2>{authModal === 'login' ? 'Welcome back' : 'Create your account'}</h2>
+              <p>
+                {authModal === 'login'
+                  ? 'Log in to access your AdCraft AI dashboard and campaigns.'
+                  : 'Sign up free to start generating ad copy & banners.'}
+              </p>
+            </div>
+
+            <div className="auth-tabs">
+              <button
+                type="button"
+                className={authModal === 'login' ? 'active' : ''}
+                onClick={() => { setAuthModal('login'); setAuthError(null) }}
+              >
+                Log In
+              </button>
+              <button
+                type="button"
+                className={authModal === 'signup' ? 'active' : ''}
+                onClick={() => { setAuthModal('signup'); setAuthError(null) }}
+              >
+                Sign Up
+              </button>
+            </div>
+
+            <form className="auth-form" onSubmit={handleAuthSubmit}>
+              {authModal === 'signup' && (
+                <>
+                  <label className="auth-field">
+                    <span>FULL NAME</span>
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g. Aezad Ali"
+                      value={fullName}
+                      onChange={e => setFullName(e.target.value)}
+                    />
+                  </label>
+                  <label className="auth-field">
+                    <span>ROLE</span>
+                    <select value={role} onChange={e => setRole(e.target.value)}>
+                      <option>Marketing Manager</option>
+                      <option>Founder</option>
+                      <option>Designer</option>
+                      <option>Content Creator</option>
+                    </select>
+                  </label>
+                </>
+              )}
+
+              <label className="auth-field">
+                <span>EMAIL ADDRESS</span>
+                <input
+                  type="email"
+                  required
+                  placeholder="you@example.com"
+                  value={email}
+                  onChange={e => setEmail(e.target.value)}
+                />
+              </label>
+
+              <label className="auth-field">
+                <span>PASSWORD</span>
+                <div className="auth-password-wrap">
+                  <input
+                    type={showPass ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    placeholder={authModal === 'signup' ? 'At least 6 characters' : 'Enter your password'}
+                    value={password}
+                    onChange={e => setPassword(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="auth-password-toggle"
+                    onClick={() => setShowPass(!showPass)}
+                  >
+                    {showPass ? 'Hide' : 'Show'}
+                  </button>
+                </div>
+              </label>
+
+              {authError && <div className="auth-error">{authError}</div>}
+
+              <button type="submit" className="auth-submit-btn" disabled={authLoading}>
+                {authLoading
+                  ? (authModal === 'login' ? 'Logging in...' : 'Creating account...')
+                  : (authModal === 'login' ? 'Log In →' : 'Sign Up →')}
+              </button>
+            </form>
+
+            {authModal === 'login' && (
+              <div className="auth-demo-box">
+                <span>Quick test account: <b>aezad@auralabs.com</b></span>
+                <button
+                  type="button"
+                  className="auth-demo-btn"
+                  onClick={() => {
+                    setEmail('aezad@auralabs.com')
+                    setPassword('adcraft123')
+                    setAuthError(null)
+                  }}
+                >
+                  Fill Demo
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

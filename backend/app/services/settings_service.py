@@ -3,16 +3,19 @@ from ..db.database import get_connection
 from ..models.schemas import SettingsUpdate, SettingsResponse
 
 class SettingsService:
-    def get_settings(self) -> SettingsResponse:
+    def get_settings(self, user_id: str = "default") -> SettingsResponse:
         conn = get_connection()
         cursor = conn.cursor()
-        cursor.execute("SELECT * FROM settings WHERE id = 'default'")
+        cursor.execute("SELECT * FROM settings WHERE id = ?", (user_id,))
         row = cursor.fetchone()
+        if not row and user_id != "default":
+            cursor.execute("SELECT * FROM settings WHERE id = 'default'")
+            row = cursor.fetchone()
         conn.close()
 
         if not row:
             return SettingsResponse(
-                id="default",
+                id=user_id,
                 first_name="Aezad",
                 last_name="Ali",
                 email="aezad@auralabs.com",
@@ -28,7 +31,7 @@ class SettingsService:
             )
 
         return SettingsResponse(
-            id=row["id"],
+            id=user_id,
             first_name=row["first_name"] or "Aezad",
             last_name=row["last_name"] or "Ali",
             email=row["email"] or "aezad@auralabs.com",
@@ -43,10 +46,10 @@ class SettingsService:
             updated_at=row["updated_at"]
         )
 
-    def update_settings(self, data: SettingsUpdate) -> SettingsResponse:
+    def update_settings(self, data: SettingsUpdate, user_id: str = "default") -> SettingsResponse:
         conn = get_connection()
         cursor = conn.cursor()
-        current = self.get_settings()
+        current = self.get_settings(user_id=user_id)
         now = datetime.utcnow().isoformat()
 
         first_name = data.first_name if data.first_name is not None else current.first_name
@@ -62,21 +65,26 @@ class SettingsService:
         notify_generation_complete = data.notify_generation_complete if data.notify_generation_complete is not None else current.notify_generation_complete
 
         cursor.execute("""
-        UPDATE settings SET
-            first_name = ?,
-            last_name = ?,
-            email = ?,
-            role = ?,
-            avatar_url = ?,
-            default_tone = ?,
-            default_language = ?,
-            default_format = ?,
-            default_template = ?,
-            notify_product_updates = ?,
-            notify_generation_complete = ?,
-            updated_at = ?
-        WHERE id = 'default'
+        INSERT INTO settings (
+            id, first_name, last_name, email, role, avatar_url,
+            default_tone, default_language, default_format, default_template,
+            notify_product_updates, notify_generation_complete, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+            first_name = excluded.first_name,
+            last_name = excluded.last_name,
+            email = excluded.email,
+            role = excluded.role,
+            avatar_url = excluded.avatar_url,
+            default_tone = excluded.default_tone,
+            default_language = excluded.default_language,
+            default_format = excluded.default_format,
+            default_template = excluded.default_template,
+            notify_product_updates = excluded.notify_product_updates,
+            notify_generation_complete = excluded.notify_generation_complete,
+            updated_at = excluded.updated_at
         """, (
+            user_id,
             first_name,
             last_name,
             email,
@@ -92,6 +100,6 @@ class SettingsService:
         ))
         conn.commit()
         conn.close()
-        return self.get_settings()
+        return self.get_settings(user_id=user_id)
 
 settings_service = SettingsService()

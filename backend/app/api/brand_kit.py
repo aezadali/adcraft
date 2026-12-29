@@ -1,23 +1,24 @@
 import os
 import uuid
 from pathlib import Path
-from fastapi import APIRouter, HTTPException, UploadFile, File, status
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, status
 from ..models.schemas import BrandKitUpdate, BrandKitResponse, ErrorResponse
 from ..services.brand_kit_service import brand_kit_service
 from ..config import settings
+from .auth import get_optional_user_id
 
 router = APIRouter(prefix="/brand-kit", tags=["Brand Kit"])
 
 @router.get("", response_model=BrandKitResponse, summary="Get current brand kit settings")
-def get_brand_kit():
-    return brand_kit_service.get_brand_kit()
+def get_brand_kit(user_id: str = Depends(get_optional_user_id)):
+    return brand_kit_service.get_brand_kit(user_id=user_id)
 
 @router.put("", response_model=BrandKitResponse, summary="Update brand kit settings")
-def update_brand_kit(payload: BrandKitUpdate):
-    return brand_kit_service.update_brand_kit(payload)
+def update_brand_kit(payload: BrandKitUpdate, user_id: str = Depends(get_optional_user_id)):
+    return brand_kit_service.update_brand_kit(payload, user_id=user_id)
 
 @router.post("/logo", response_model=BrandKitResponse, summary="Upload brand logo file (SVG/PNG/JPG)")
-async def upload_logo(file: UploadFile = File(...)):
+async def upload_logo(file: UploadFile = File(...), user_id: str = Depends(get_optional_user_id)):
     # Validate file type
     content_type = file.content_type or ""
     fname = (file.filename or "").lower()
@@ -44,8 +45,8 @@ async def upload_logo(file: UploadFile = File(...)):
         f.write(contents)
 
     logo_url = f"/static/uploads/{filename}"
-    return brand_kit_service.update_brand_kit(BrandKitUpdate(logo_url=logo_url))
+    return brand_kit_service.update_brand_kit(BrandKitUpdate(logo_url=logo_url), user_id=user_id)
 
 @router.delete("/logo", response_model=BrandKitResponse, summary="Remove current brand logo")
-def remove_logo():
-    return brand_kit_service.update_brand_kit(BrandKitUpdate(logo_url=""))
+def remove_logo(user_id: str = Depends(get_optional_user_id)):
+    return brand_kit_service.update_brand_kit(BrandKitUpdate(logo_url=""), user_id=user_id)

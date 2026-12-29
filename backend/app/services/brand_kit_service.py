@@ -5,16 +5,19 @@ from ..db.database import get_connection
 from ..models.schemas import BrandKitUpdate, BrandKitResponse
 
 class BrandKitService:
-    def get_brand_kit(self) -> BrandKitResponse:
+    def get_brand_kit(self, user_id: str = "default") -> BrandKitResponse:
         conn = get_connection()
         cursor = conn.cursor()
-        cursor.execute("SELECT * FROM brand_kit WHERE id = 'default'")
+        cursor.execute("SELECT * FROM brand_kit WHERE id = ?", (user_id,))
         row = cursor.fetchone()
+        if not row and user_id != "default":
+            cursor.execute("SELECT * FROM brand_kit WHERE id = 'default'")
+            row = cursor.fetchone()
         conn.close()
 
         if not row:
             return BrandKitResponse(
-                id="default",
+                id=user_id,
                 brand_name="Aura Labs",
                 website="auralabs.com",
                 logo_url="",
@@ -26,7 +29,7 @@ class BrandKitService:
             )
 
         return BrandKitResponse(
-            id=row["id"],
+            id=user_id,
             brand_name=row["brand_name"] or "",
             website=row["website"] or "",
             logo_url=row["logo_url"] or "",
@@ -37,10 +40,10 @@ class BrandKitService:
             updated_at=row["updated_at"]
         )
 
-    def update_brand_kit(self, data: BrandKitUpdate) -> BrandKitResponse:
+    def update_brand_kit(self, data: BrandKitUpdate, user_id: str = "default") -> BrandKitResponse:
         conn = get_connection()
         cursor = conn.cursor()
-        current = self.get_brand_kit()
+        current = self.get_brand_kit(user_id=user_id)
         now = datetime.utcnow().isoformat()
 
         brand_name = data.brand_name if data.brand_name is not None else current.brand_name
@@ -52,17 +55,19 @@ class BrandKitService:
         default_cta = data.default_cta if data.default_cta is not None else current.default_cta
 
         cursor.execute("""
-        UPDATE brand_kit SET
-            brand_name = ?,
-            website = ?,
-            logo_url = ?,
-            colors = ?,
-            headline_font = ?,
-            body_font = ?,
-            default_cta = ?,
-            updated_at = ?
-        WHERE id = 'default'
+        INSERT INTO brand_kit (id, brand_name, website, logo_url, colors, headline_font, body_font, default_cta, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+            brand_name = excluded.brand_name,
+            website = excluded.website,
+            logo_url = excluded.logo_url,
+            colors = excluded.colors,
+            headline_font = excluded.headline_font,
+            body_font = excluded.body_font,
+            default_cta = excluded.default_cta,
+            updated_at = excluded.updated_at
         """, (
+            user_id,
             brand_name,
             website,
             logo_url,
@@ -74,6 +79,6 @@ class BrandKitService:
         ))
         conn.commit()
         conn.close()
-        return self.get_brand_kit()
+        return self.get_brand_kit(user_id=user_id)
 
 brand_kit_service = BrandKitService()

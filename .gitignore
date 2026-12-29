@@ -27,6 +27,7 @@ __pycache__/
 venv/
 env/
 .pytest_cache/
+.coverage
 
 # Local SQLite database & generated runtime media
 backend/adcraft.db

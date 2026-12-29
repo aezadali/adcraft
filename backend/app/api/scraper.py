@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException, status
 from ..models.schemas import ScrapeRequest, ScrapedProduct, ErrorResponse
 from ..services.scraper_service import scraper_service
+from ..services.security import validate_safe_external_url
 
 router = APIRouter(prefix="/products", tags=["Product Scraping"])
 
@@ -18,7 +19,8 @@ router = APIRouter(prefix="/products", tags=["Product Scraping"])
 )
 def scrape_product_endpoint(payload: ScrapeRequest):
     try:
-        product = scraper_service.scrape_product(payload.product_url)
+        safe_url = validate_safe_external_url(payload.product_url)
+        product = scraper_service.scrape_product(safe_url)
         return product
     except ValueError as ve:
         raise HTTPException(

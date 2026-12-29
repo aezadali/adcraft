@@ -43,8 +43,12 @@ export interface BannerResponseData {
     file_format: string
     file_size_bytes: number
     created_at: string
+    engine_used?: string
+    model_used?: string | null
   }
   generation_status: string
+  engine_used?: string
+  model_used?: string | null
   message?: string
 }
 
@@ -133,7 +137,64 @@ export interface DashboardStatsData {
   recent_projects: ProjectData[]
 }
 
+export interface AuthUserData {
+  id: string
+  full_name: string
+  email: string
+  role: string
+  avatar_url: string
+  created_at: string
+}
+
+export interface AuthResponseData {
+  success: boolean
+  token: string
+  user: AuthUserData
+  message?: string
+}
+
+export interface AdminUserItem {
+  id: string
+  full_name: string
+  email: string
+  role: string
+  created_at: string
+  project_count: number
+}
+
+export interface TelemetryPoint {
+  label: string
+  count: number
+}
+
+export interface AdminOverviewData {
+  total_users: number
+  total_projects: number
+  total_ads_generated: number
+  total_downloads: number
+  active_sessions: number
+  template_distribution: TelemetryPoint[]
+  status_breakdown: TelemetryPoint[]
+  format_distribution: TelemetryPoint[]
+  users: AdminUserItem[]
+  recent_events: { id: string; type: string; title: string; message: string; created_at: string }[]
+}
+
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000/api'
+
+export const AUTH_TOKEN_KEY = 'adcraft_auth_token'
+export const AUTH_USER_KEY = 'adcraft_auth_user'
+
+function getAuthHeaders(extra?: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = { ...(extra || {}) }
+  if (typeof window !== 'undefined') {
+    const token = window.localStorage.getItem(AUTH_TOKEN_KEY)
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`
+    }
+  }
+  return headers
+}
 
 // Fallback data when backend is starting or offline
 const fallbackProduct: ScrapedProductData = {
@@ -349,14 +410,16 @@ export async function getTemplates(params?: {
 
 // ==================== 4. Projects Management ====================
 
-export async function getProjects(params?: { q?: string; sort?: string }): Promise<ProjectData[]> {
+export async function getProjects(params?: { q?: string; sort?: string; status?: string; template_id?: string }): Promise<ProjectData[]> {
   try {
     const query = new URLSearchParams()
     if (params?.q) query.append('q', params.q)
     if (params?.sort) query.append('sort', params.sort)
+    if (params?.status && params.status !== 'all') query.append('status', params.status)
+    if (params?.template_id && params.template_id !== 'all') query.append('template_id', params.template_id)
 
     const url = `${API_BASE}/projects${query.toString() ? `?${query.toString()}` : ''}`
-    const res = await fetch(url)
+    const res = await fetch(url, { headers: getAuthHeaders() })
     if (res.ok) {
       return await res.json()
     }
@@ -368,7 +431,7 @@ export async function getProjects(params?: { q?: string; sort?: string }): Promi
 
 export async function getProject(projectId: string): Promise<ProjectData | null> {
   try {
-    const res = await fetch(`${API_BASE}/projects/${projectId}`)
+    const res = await fetch(`${API_BASE}/projects/${projectId}`, { headers: getAuthHeaders() })
     if (res.ok) {
       return await res.json()
     }
@@ -381,7 +444,7 @@ export async function getProject(projectId: string): Promise<ProjectData | null>
 export async function saveProject(data: Partial<ProjectData>): Promise<ProjectData> {
   const res = await fetch(`${API_BASE}/projects`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(data)
   })
   if (!res.ok) {
@@ -394,7 +457,7 @@ export async function saveProject(data: Partial<ProjectData>): Promise<ProjectDa
 export async function updateProject(projectId: string, data: Partial<ProjectData>): Promise<ProjectData> {
   const res = await fetch(`${API_BASE}/projects/${projectId}`, {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
+    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(data)
   })
   if (!res.ok) {
@@ -406,7 +469,8 @@ export async function updateProject(projectId: string, data: Partial<ProjectData
 
 export async function duplicateProject(projectId: string): Promise<ProjectData> {
   const res = await fetch(`${API_BASE}/projects/${projectId}/duplicate`, {
-    method: 'POST'
+    method: 'POST',
+    headers: getAuthHeaders()
   })
   if (!res.ok) {
     const err = await res.json().catch(() => ({}))
@@ -417,9 +481,32 @@ export async function duplicateProject(projectId: string): Promise<ProjectData> 
 
 export async function deleteProject(projectId: string): Promise<boolean> {
   const res = await fetch(`${API_BASE}/projects/${projectId}`, {
-    method: 'DELETE'
+    method: 'DELETE',
+    headers: getAuthHeaders()
   })
   return res.ok || res.status === 204
+}
+
+export async function batchDeleteProjects(projectIds: string[]): Promise<number> {
+  const res = await fetch(`${API_BASE}/projects/batch-delete`, {
+    method: 'POST',
+    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ project_ids: projectIds })
+  })
+  if (!res.ok) throw new Error('Batch delete failed.')
+  const data = await res.json()
+  return data.deleted_count ?? 0
+}
+
+export async function batchUpdateProjectStatus(projectIds: string[], status: string): Promise<number> {
+  const res = await fetch(`${API_BASE}/projects/batch-status`, {
+    method: 'PATCH',
+    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ project_ids: projectIds, status })
+  })
+  if (!res.ok) throw new Error('Batch status update failed.')
+  const data = await res.json()
+  return data.updated_count ?? 0
 }
 
 export async function recordDownload(bannerId: string, projectId?: string, format: string = 'PNG', quality: number = 92): Promise<void> {
@@ -447,7 +534,7 @@ export function getBannerDownloadUrl(bannerId: string, projectId?: string, forma
 
 export async function getBrandKit(): Promise<BrandKitData> {
   try {
-    const res = await fetch(`${API_BASE}/brand-kit`)
+    const res = await fetch(`${API_BASE}/brand-kit`, { headers: getAuthHeaders() })
     if (res.ok) {
       return await res.json()
     }
@@ -470,7 +557,7 @@ export async function getBrandKit(): Promise<BrandKitData> {
 export async function saveBrandKit(data: Partial<BrandKitData>): Promise<BrandKitData> {
   const res = await fetch(`${API_BASE}/brand-kit`, {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
+    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(data)
   })
   if (!res.ok) {
@@ -486,6 +573,7 @@ export async function uploadBrandLogo(file: File): Promise<BrandKitData> {
 
   const res = await fetch(`${API_BASE}/brand-kit/logo`, {
     method: 'POST',
+    headers: getAuthHeaders(),
     body: formData
   })
   if (!res.ok) {
@@ -497,7 +585,8 @@ export async function uploadBrandLogo(file: File): Promise<BrandKitData> {
 
 export async function removeBrandLogo(): Promise<BrandKitData> {
   const res = await fetch(`${API_BASE}/brand-kit/logo`, {
-    method: 'DELETE'
+    method: 'DELETE',
+    headers: getAuthHeaders()
   })
   if (!res.ok) {
     const err = await res.json().catch(() => ({}))
@@ -510,7 +599,7 @@ export async function removeBrandLogo(): Promise<BrandKitData> {
 
 export async function getSettings(): Promise<SettingsData> {
   try {
-    const res = await fetch(`${API_BASE}/settings`)
+    const res = await fetch(`${API_BASE}/settings`, { headers: getAuthHeaders() })
     if (res.ok) {
       return await res.json()
     }
@@ -537,7 +626,7 @@ export async function getSettings(): Promise<SettingsData> {
 export async function saveSettings(data: Partial<SettingsData>): Promise<SettingsData> {
   const res = await fetch(`${API_BASE}/settings`, {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
+    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(data)
   })
   if (!res.ok) {
@@ -553,6 +642,7 @@ export async function uploadUserAvatar(file: File): Promise<SettingsData> {
 
   const res = await fetch(`${API_BASE}/settings/avatar`, {
     method: 'POST',
+    headers: getAuthHeaders(),
     body: formData
   })
   if (!res.ok) {
@@ -564,7 +654,8 @@ export async function uploadUserAvatar(file: File): Promise<SettingsData> {
 
 export async function removeUserAvatar(): Promise<SettingsData> {
   const res = await fetch(`${API_BASE}/settings/avatar`, {
-    method: 'DELETE'
+    method: 'DELETE',
+    headers: getAuthHeaders()
   })
   if (!res.ok) {
     const err = await res.json().catch(() => ({}))
@@ -577,7 +668,7 @@ export async function removeUserAvatar(): Promise<SettingsData> {
 
 export async function getNotifications(): Promise<NotificationData[]> {
   try {
-    const res = await fetch(`${API_BASE}/notifications`)
+    const res = await fetch(`${API_BASE}/notifications`, { headers: getAuthHeaders() })
     if (res.ok) {
       return await res.json()
     }
@@ -589,7 +680,7 @@ export async function getNotifications(): Promise<NotificationData[]> {
 
 export async function markNotificationRead(id: string): Promise<void> {
   try {
-    await fetch(`${API_BASE}/notifications/${id}/read`, { method: 'PATCH' })
+    await fetch(`${API_BASE}/notifications/${id}/read`, { method: 'PATCH', headers: getAuthHeaders() })
   } catch (err) {
     console.warn('[AdCraft API] Mark read error:', err)
   }
@@ -597,7 +688,7 @@ export async function markNotificationRead(id: string): Promise<void> {
 
 export async function markAllNotificationsRead(): Promise<void> {
   try {
-    await fetch(`${API_BASE}/notifications/read-all`, { method: 'POST' })
+    await fetch(`${API_BASE}/notifications/read-all`, { method: 'POST', headers: getAuthHeaders() })
   } catch (err) {
     console.warn('[AdCraft API] Mark all read error:', err)
   }
@@ -607,7 +698,7 @@ export async function markAllNotificationsRead(): Promise<void> {
 
 export async function getDashboardStats(): Promise<DashboardStatsData> {
   try {
-    const res = await fetch(`${API_BASE}/analytics/dashboard`)
+    const res = await fetch(`${API_BASE}/analytics/dashboard`, { headers: getAuthHeaders() })
     if (res.ok) {
       return await res.json()
     }
@@ -621,5 +712,101 @@ export async function getDashboardStats(): Promise<DashboardStatsData> {
     monthly_usage_current: 3,
     monthly_usage_limit: 5,
     recent_projects: []
+  }
+}
+
+// ==================== 9. Authentication ====================
+
+export async function signupAccount(payload: {
+  full_name: string
+  email: string
+  password: string
+  role?: string
+}): Promise<AuthResponseData> {
+  const res = await fetch(`${API_BASE}/auth/signup`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    throw new Error(data?.detail?.message || data?.error?.message || 'Sign up failed. Please try again.')
+  }
+  return data
+}
+
+export async function loginAccount(payload: {
+  email: string
+  password: string
+}): Promise<AuthResponseData> {
+  const res = await fetch(`${API_BASE}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    throw new Error(data?.detail?.message || data?.error?.message || 'Invalid email or password.')
+  }
+  return data
+}
+
+export async function getCurrentUser(token: string): Promise<AuthUserData | null> {
+  try {
+    const res = await fetch(`${API_BASE}/auth/me`, {
+      headers: { Authorization: `Bearer ${token}` }
+    })
+    if (res.ok) {
+      return await res.json()
+    }
+  } catch (err) {
+    console.warn('[AdCraft API] Auth check failed:', err)
+  }
+  return null
+}
+
+export async function logoutAccount(token?: string | null): Promise<void> {
+  try {
+    if (!token) return
+    await fetch(`${API_BASE}/auth/logout`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` }
+    })
+  } catch (err) {
+    console.warn('[AdCraft API] Logout error:', err)
+  }
+}
+
+// ==================== 10. Admin Workstation (RBAC) ====================
+
+export async function getAdminOverview(): Promise<AdminOverviewData> {
+  const res = await fetch(`${API_BASE}/admin/overview`, { headers: getAuthHeaders() })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    throw new Error(data?.detail?.message || 'Admin access required.')
+  }
+  return data
+}
+
+export async function updateAdminUserRole(userId: string, role: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/admin/users/${userId}/role`, {
+    method: 'PATCH',
+    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ role })
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    throw new Error(data?.detail?.message || 'Failed to update user role.')
+  }
+}
+
+export async function deleteAdminUser(userId: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/admin/users/${userId}`, {
+    method: 'DELETE',
+    headers: getAuthHeaders()
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    throw new Error(data?.detail?.message || 'Failed to remove user.')
   }
 }
