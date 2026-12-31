@@ -295,7 +295,8 @@ function Topbar({
   setScreen,
   notifications,
   onRefreshNotifications,
-  onSearchSelect
+  onSearchSelect,
+  onLogout
 }: {
   title: string
   openMenu: () => void
@@ -303,6 +304,7 @@ function Topbar({
   notifications: NotificationData[]
   onRefreshNotifications: () => void
   onSearchSelect: (query: string) => void
+  onLogout: () => void
 }) {
   const [notifOpen, setNotifOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
@@ -419,6 +421,7 @@ function Topbar({
         )}
       </div>
 
+      <Button variant="secondary" icon="external" onClick={onLogout}>Log Out</Button>
       <Button icon="plus" onClick={() => setScreen('create')}>Create New Ad</Button>
     </div>
   </header>
@@ -4364,6 +4367,7 @@ export default function App() {
             setProjectSearchQuery(q)
             setScreen('projects')
           }}
+          onLogout={handleLogout}
         />
         <main>
           {screen === 'dashboard' && (

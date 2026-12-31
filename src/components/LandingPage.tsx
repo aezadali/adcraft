@@ -630,23 +630,6 @@ export default function LandingPage({
                   : (authModal === 'login' ? 'Log In →' : 'Sign Up →')}
               </button>
             </form>
-
-            {authModal === 'login' && (
-              <div className="auth-demo-box">
-                <span>Quick test account: <b>aezad@auralabs.com</b></span>
-                <button
-                  type="button"
-                  className="auth-demo-btn"
-                  onClick={() => {
-                    setEmail('aezad@auralabs.com')
-                    setPassword('adcraft123')
-                    setAuthError(null)
-                  }}
-                >
-                  Fill Demo
-                </button>
-              </div>
-            )}
           </div>
         </div>
       )}
