@@ -320,3 +320,90 @@ def test_scraper_ssrf_and_core_generation(monkeypatch):
         },
     )
     assert pipe.status_code == 200 and pipe.json()["success"] is True
+
+
+def test_stripe_billing_lifecycle(tenant_user):
+    user, token = tenant_user
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # Default free plan
+    st = client.get("/api/billing/status", headers=headers)
+    assert st.status_code == 200
+    assert st.json()["plan"] == "free"
+    assert st.json()["payments"] == []
+
+    # Checkout session when STRIPE_SECRET_KEY is not set returns unconfigured cleanly
+    cs = client.post("/api/billing/create-checkout-session", headers=headers, json={"plan": "premium"})
+    assert cs.status_code == 200
+    assert cs.json()["mode"] in ("unconfigured", "stripe")
+
+    if cs.json()["mode"] == "unconfigured":
+        # Local test mode upgrade -> creates invoice
+        up = client.post("/api/billing/demo-upgrade", headers=headers)
+        assert up.status_code == 200
+        assert up.json()["plan"] == "premium"
+        assert len(up.json()["payments"]) == 1
+
+        # Cancel reverts to free
+        cn = client.post("/api/billing/cancel", headers=headers)
+        assert cn.status_code == 200
+        assert cn.json()["plan"] == "free"
+
+    # Cleanup billing tables for test user
+    conn = get_connection()
+    conn.execute("DELETE FROM payments WHERE user_id = ?", (user["id"],))
+    conn.execute("DELETE FROM subscriptions WHERE user_id = ?", (user["id"],))
+    conn.commit()
+    conn.close()
+
+
+def test_free_plan_monthly_limit_enforced(tenant_user):
+    user, token = tenant_user
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # Free user can create up to 5 projects in the current month
+    created_ids = []
+    for i in range(5):
+        r = client.post(
+            "/api/projects",
+            headers=headers,
+            json={"name": f"Quota Test {i+1}", "product_name": f"Item {i+1}"},
+        )
+        assert r.status_code == 201, f"Project {i+1} should succeed: {r.text}"
+        created_ids.append(r.json()["id"])
+
+    # 6th project is blocked with 403
+    r6 = client.post(
+        "/api/projects",
+        headers=headers,
+        json={"name": "Quota Test 6", "product_name": "Item 6"},
+    )
+    assert r6.status_code == 403
+
+    # Duplicate is also blocked at limit
+    dup = client.post(f"/api/projects/{created_ids[0]}/duplicate", headers=headers)
+    assert dup.status_code == 403
+
+    # Dashboard reflects 5 of 5 used
+    dash = client.get("/api/analytics/dashboard", headers=headers).json()
+    assert dash["monthly_usage_current"] == 5
+    assert dash["monthly_usage_limit"] == 5
+
+    # Upgrading to Premium unlocks project #6 and shows unlimited (limit=0)
+    up = client.post("/api/billing/demo-upgrade", headers=headers)
+    assert up.status_code == 200
+    r6_prem = client.post(
+        "/api/projects",
+        headers=headers,
+        json={"name": "Quota Test 6 Premium", "product_name": "Item 6"},
+    )
+    assert r6_prem.status_code == 201
+    dash_prem = client.get("/api/analytics/dashboard", headers=headers).json()
+    assert dash_prem["monthly_usage_limit"] == 0
+
+    conn = get_connection()
+    conn.execute("DELETE FROM payments WHERE user_id = ?", (user["id"],))
+    conn.execute("DELETE FROM subscriptions WHERE user_id = ?", (user["id"],))
+    conn.execute("DELETE FROM projects WHERE user_id = ?", (user["id"],))
+    conn.commit()
+    conn.close()

@@ -2,15 +2,29 @@ import sqlite3
 import json
 import uuid
 import os
+import shutil
 from datetime import datetime
 from pathlib import Path
 from typing import Optional, List, Dict, Any
 import bcrypt
 from ..config import settings
 
-DB_PATH = settings.BASE_DIR / "adcraft.db"
+DB_PATH = settings.DB_PATH
+
+
+def _ensure_db_path():
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    if settings.IS_VERCEL and not DB_PATH.exists():
+        bundled_db = settings.BASE_DIR / "adcraft.db"
+        if bundled_db.exists():
+            try:
+                shutil.copy2(str(bundled_db), str(DB_PATH))
+            except OSError:
+                pass
+
 
 def get_connection():
+    _ensure_db_path()
     conn = sqlite3.connect(str(DB_PATH))
     conn.row_factory = sqlite3.Row
     return conn
@@ -141,6 +155,36 @@ def init_db():
     )
     """)
 
+    # 9. Subscriptions Table (Stripe Billing)
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS subscriptions (
+        user_id TEXT PRIMARY KEY,
+        plan TEXT NOT NULL DEFAULT 'free',
+        status TEXT NOT NULL DEFAULT 'active',
+        stripe_customer_id TEXT DEFAULT '',
+        stripe_subscription_id TEXT DEFAULT '',
+        current_period_end TEXT DEFAULT '',
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+    )
+    """)
+
+    # 10. Payments / Invoices Log Table
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS payments (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        stripe_session_id TEXT UNIQUE,
+        amount_cents INTEGER NOT NULL,
+        currency TEXT NOT NULL DEFAULT 'usd',
+        plan TEXT NOT NULL DEFAULT 'premium',
+        status TEXT NOT NULL DEFAULT 'paid',
+        description TEXT DEFAULT '',
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+    )
+    """)
+
     conn.commit()
 
     # Safe schema migrations for existing SQLite databases
@@ -159,6 +203,7 @@ def init_db():
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_notifications_user_id ON notifications (user_id)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions (user_id)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_users_email ON users (email)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_payments_user_id ON payments (user_id)")
     conn.commit()
 
     # Seed default rows if not present

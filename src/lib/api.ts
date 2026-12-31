@@ -180,7 +180,35 @@ export interface AdminOverviewData {
   recent_events: { id: string; type: string; title: string; message: string; created_at: string }[]
 }
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000/api'
+export interface BillingPaymentItem {
+  id: string
+  stripe_session_id: string
+  amount_cents: number
+  currency: string
+  plan: string
+  status: string
+  description: string
+  created_at: string
+}
+
+export interface BillingStatusData {
+  plan: 'free' | 'premium'
+  status: string
+  current_period_end: string
+  monthly_usage_current: number
+  monthly_usage_limit: number | null
+  stripe_configured: boolean
+  payments: BillingPaymentItem[]
+}
+
+export interface CheckoutSessionResponse {
+  mode: 'stripe' | 'unconfigured'
+  checkout_url: string | null
+  session_id: string | null
+  message: string
+}
+
+const API_BASE = (process.env.NEXT_PUBLIC_API_URL || '/api').replace(/\/+$/, '')
 
 export const AUTH_TOKEN_KEY = 'adcraft_auth_token'
 export const AUTH_USER_KEY = 'adcraft_auth_user'
@@ -449,7 +477,7 @@ export async function saveProject(data: Partial<ProjectData>): Promise<ProjectDa
   })
   if (!res.ok) {
     const err = await res.json().catch(() => ({}))
-    throw new Error(err?.error?.message || 'Failed to save project.')
+    throw new Error(err?.detail?.message || err?.error?.message || 'Failed to save project.')
   }
   return await res.json()
 }
@@ -474,7 +502,7 @@ export async function duplicateProject(projectId: string): Promise<ProjectData> 
   })
   if (!res.ok) {
     const err = await res.json().catch(() => ({}))
-    throw new Error(err?.error?.message || 'Failed to duplicate project.')
+    throw new Error(err?.detail?.message || err?.error?.message || 'Failed to duplicate project.')
   }
   return await res.json()
 }
@@ -809,4 +837,64 @@ export async function deleteAdminUser(userId: string): Promise<void> {
   if (!res.ok) {
     throw new Error(data?.detail?.message || 'Failed to remove user.')
   }
+}
+
+// ==================== 11. Billing & Stripe Payments ====================
+
+export async function getBillingStatus(): Promise<BillingStatusData> {
+  const res = await fetch(`${API_BASE}/billing/status`, { headers: getAuthHeaders() })
+  if (!res.ok) {
+    throw new Error('Failed to load billing status.')
+  }
+  return await res.json()
+}
+
+export async function createStripeCheckoutSession(plan: string = 'premium'): Promise<CheckoutSessionResponse> {
+  const res = await fetch(`${API_BASE}/billing/create-checkout-session`, {
+    method: 'POST',
+    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ plan })
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    throw new Error(data?.detail?.message || 'Unable to start Stripe Checkout.')
+  }
+  return data
+}
+
+export async function verifyStripeSession(sessionId: string): Promise<BillingStatusData> {
+  const res = await fetch(`${API_BASE}/billing/verify-session`, {
+    method: 'POST',
+    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ session_id: sessionId })
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    throw new Error(data?.detail?.message || 'Failed to verify payment session.')
+  }
+  return data
+}
+
+export async function demoUpgradePlan(): Promise<BillingStatusData> {
+  const res = await fetch(`${API_BASE}/billing/demo-upgrade`, {
+    method: 'POST',
+    headers: getAuthHeaders()
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    throw new Error(data?.detail?.message || 'Demo upgrade is disabled.')
+  }
+  return data
+}
+
+export async function cancelSubscriptionPlan(): Promise<BillingStatusData> {
+  const res = await fetch(`${API_BASE}/billing/cancel`, {
+    method: 'POST',
+    headers: getAuthHeaders()
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    throw new Error(data?.detail?.message || 'Failed to cancel subscription.')
+  }
+  return data
 }

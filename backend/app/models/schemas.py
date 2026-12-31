@@ -303,6 +303,15 @@ class BatchStatusUpdateRequest(BaseModel):
 class AdminUserRoleUpdate(BaseModel):
     role: str = Field(..., min_length=2, max_length=60)
 
+# ----------------- Billing / Stripe Schemas -----------------
+class CheckoutSessionRequest(BaseModel):
+    plan: str = Field("premium", description="Target plan: 'premium'")
+    success_url: Optional[str] = None
+    cancel_url: Optional[str] = None
+
+class VerifySessionRequest(BaseModel):
+    session_id: str = Field(..., min_length=4)
+
 # ----------------- Unified Error Response -----------------
 class ErrorDetail(BaseModel):
     code: str

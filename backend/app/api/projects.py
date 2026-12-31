@@ -8,6 +8,7 @@ from ..models.schemas import (
     ProjectResponse,
     ProjectUpdate,
 )
+from ..services.billing_service import billing_service
 from ..services.project_service import project_service
 from .auth import get_optional_user_id
 
@@ -56,6 +57,13 @@ def create_project(payload: ProjectCreate, user_id: str = Depends(get_optional_u
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={"code": "INVALID_NAME", "message": "Project name is required."}
         )
+    try:
+        billing_service.assert_can_create_project(user_id)
+    except PermissionError as pe:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"code": "PLAN_LIMIT_REACHED", "message": str(pe)}
+        )
     return project_service.create_project(payload, user_id=user_id)
 
 @router.patch("/{project_id}", response_model=ProjectResponse, summary="Update an existing project")
@@ -70,6 +78,13 @@ def update_project(project_id: str, payload: ProjectUpdate, user_id: str = Depen
 
 @router.post("/{project_id}/duplicate", response_model=ProjectResponse, status_code=status.HTTP_201_CREATED, summary="Duplicate a project")
 def duplicate_project(project_id: str, user_id: str = Depends(get_optional_user_id)):
+    try:
+        billing_service.assert_can_create_project(user_id)
+    except PermissionError as pe:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"code": "PLAN_LIMIT_REACHED", "message": str(pe)}
+        )
     dup = project_service.duplicate_project(project_id, user_id=user_id)
     if not dup:
         raise HTTPException(

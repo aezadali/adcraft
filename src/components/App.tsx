@@ -37,6 +37,12 @@ import {
   updateAdminUserRole,
   deleteAdminUser,
   AdminOverviewData,
+  getBillingStatus,
+  createStripeCheckoutSession,
+  verifyStripeSession,
+  demoUpgradePlan,
+  cancelSubscriptionPlan,
+  BillingStatusData,
   ScrapedProductData,
   AdCopyVariationData,
   BannerResponseData,
@@ -218,8 +224,9 @@ function Sidebar({
 }) {
   const currentUsage = stats ? stats.monthly_usage_current : 0
   const limitUsage = stats ? stats.monthly_usage_limit : 5
-  const remaining = stats ? Math.max(0, limitUsage - currentUsage) : 5
-  const pct = stats ? Math.min(100, Math.round((currentUsage / limitUsage) * 100)) : 0
+  const isUnlimited = limitUsage === 0
+  const remaining = isUnlimited ? null : Math.max(0, limitUsage - currentUsage)
+  const pct = isUnlimited ? 100 : (stats ? Math.min(100, Math.round((currentUsage / limitUsage) * 100)) : 0)
 
   const userName = authUser?.full_name || (settings ? `${settings.first_name} ${settings.last_name}`.trim() : 'Aezad Ali')
   const initials = userName
@@ -242,10 +249,10 @@ function Sidebar({
     </nav>
     <div className="sidebar-bottom">
       <div className="usage-mini">
-        <div className="usage-row"><span>Monthly usage</span><b>{currentUsage} of {limitUsage}</b></div>
+        <div className="usage-row"><span>Monthly usage</span><b>{isUnlimited ? `${currentUsage} / ∞` : `${currentUsage} of ${limitUsage}`}</b></div>
         <div className="progress"><i style={{ width: `${pct}%` }}/></div>
-        <p>{remaining} ad set{remaining !== 1 ? 's' : ''} remaining</p>
-        <button onClick={() => setScreen('billing')}>Upgrade plan <Icon name="arrow" size={14}/></button>
+        <p>{isUnlimited ? 'Premium — Unlimited ad sets' : `${remaining} ad set${remaining !== 1 ? 's' : ''} remaining`}</p>
+        <button onClick={() => setScreen('billing')}>{isUnlimited ? 'Manage plan' : 'Upgrade plan'} <Icon name="arrow" size={14}/></button>
       </div>
       <div className="account" onClick={() => setScreen('settings')} style={{ cursor: 'pointer' }}>
         <span className="avatar" style={{ overflow: 'hidden' }}>
@@ -434,7 +441,9 @@ function Dashboard({
   const adsGenerated = stats ? stats.ads_generated : 0
   const totalDownloads = stats ? stats.total_downloads : 0
   const currentUsage = stats ? stats.monthly_usage_current : 0
-  const remaining = Math.max(0, 5 - currentUsage)
+  const limitUsage = stats ? stats.monthly_usage_limit : 5
+  const isUnlimited = limitUsage === 0
+  const remaining = isUnlimited ? null : Math.max(0, limitUsage - currentUsage)
 
   const recentList = stats?.recent_projects || []
 
@@ -486,13 +495,13 @@ function Dashboard({
       </article>
 
       <article className="stat-card quota-card">
-        <div className="quota-ring"><span>{isLoaded ? currentUsage : 0}<small>/5</small></span></div>
+        <div className="quota-ring"><span>{isLoaded ? currentUsage : 0}<small>{isUnlimited ? '/∞' : `/${limitUsage}`}</small></span></div>
         <div>
           <p>Monthly usage</p>
-          <strong>{isLoaded ? `${remaining} sets left` : '...'}</strong>
-          <small>Resets 1st of month</small>
+          <strong>{isLoaded ? (isUnlimited ? 'Unlimited' : `${remaining} sets left`) : '...'}</strong>
+          <small>{isUnlimited ? 'Premium plan active' : 'Resets 1st of month'}</small>
         </div>
-        <button onClick={() => setScreen('billing')}>Upgrade</button>
+        <button onClick={() => setScreen('billing')}>{isUnlimited ? 'Manage' : 'Upgrade'}</button>
       </article>
     </section>
 
@@ -2703,48 +2712,233 @@ function Templates({
   </div>
 }
 
-function Billing() {
+function Billing({ onRefreshAll }: { onRefreshAll?: () => void }) {
+  const [billing, setBilling] = useState<BillingStatusData | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [actionLoading, setActionLoading] = useState(false)
+  const [bannerMsg, setBannerMsg] = useState<{ tone: 'green' | 'orange'; text: string } | null>(null)
+
+  const loadBilling = async () => {
+    setLoading(true)
+    try {
+      const data = await getBillingStatus()
+      setBilling(data)
+    } catch (err: any) {
+      setBannerMsg({ tone: 'orange', text: err?.message || 'Unable to load billing status.' })
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const checkout = params.get('checkout')
+    const sessionId = params.get('session_id')
+
+    if (checkout === 'success' && sessionId) {
+      verifyStripeSession(sessionId)
+        .then((data) => {
+          setBilling(data)
+          setBannerMsg({ tone: 'green', text: 'Stripe payment verified! Your Premium plan is now active.' })
+          setLoading(false)
+          onRefreshAll?.()
+        })
+        .catch((err: any) => {
+          setBannerMsg({ tone: 'orange', text: err?.message || 'Could not verify Stripe session.' })
+          loadBilling()
+        })
+      return
+    }
+    if (checkout === 'cancel') {
+      setBannerMsg({ tone: 'orange', text: 'Stripe Checkout was canceled. You remain on your current plan.' })
+    }
+    loadBilling()
+  }, [])
+
+  const handleUpgrade = async () => {
+    setActionLoading(true)
+    setBannerMsg(null)
+    try {
+      const res = await createStripeCheckoutSession('premium')
+      if (res.mode === 'stripe' && res.checkout_url) {
+        window.location.href = res.checkout_url
+        return
+      }
+      setBannerMsg({ tone: 'orange', text: res.message })
+    } catch (err: any) {
+      setBannerMsg({ tone: 'orange', text: err?.message || 'Could not launch Stripe Checkout.' })
+    } finally {
+      setActionLoading(false)
+    }
+  }
+
+  const handleDemoUpgrade = async () => {
+    setActionLoading(true)
+    setBannerMsg(null)
+    try {
+      const data = await demoUpgradePlan()
+      setBilling(data)
+      setBannerMsg({ tone: 'green', text: 'Premium activated in local Stripe test mode!' })
+      onRefreshAll?.()
+    } catch (err: any) {
+      setBannerMsg({ tone: 'orange', text: err?.message || 'Demo upgrade failed.' })
+    } finally {
+      setActionLoading(false)
+    }
+  }
+
+  const handleCancel = async () => {
+    if (!window.confirm('Cancel your Premium subscription and revert to the Free plan?')) return
+    setActionLoading(true)
+    setBannerMsg(null)
+    try {
+      const data = await cancelSubscriptionPlan()
+      setBilling(data)
+      setBannerMsg({ tone: 'orange', text: 'Subscription canceled. You are now on the Free plan.' })
+      onRefreshAll?.()
+    } catch (err: any) {
+      setBannerMsg({ tone: 'orange', text: err?.message || 'Failed to cancel subscription.' })
+    } finally {
+      setActionLoading(false)
+    }
+  }
+
+  const isPremium = billing?.plan === 'premium'
+  const usedCount = billing?.monthly_usage_current ?? 0
+  const limitCount = billing?.monthly_usage_limit ?? 5
+  const usagePct = isPremium ? 100 : Math.min(100, Math.round((usedCount / limitCount) * 100))
+
   return <div className="page">
-    <div className="page-title"><div><h1>Plans & billing</h1><p>Choose the plan that fits your creative workflow.</p></div></div>
+    <div className="page-title">
+      <div>
+        <h1>Plans & billing</h1>
+        <p>Powered by Stripe Checkout — choose the plan that fits your creative workflow.</p>
+      </div>
+      {billing && (
+        <Badge tone={billing.stripe_configured ? 'green' : 'orange'}>
+          {billing.stripe_configured ? 'Stripe Connected' : 'Stripe Test Mode'}
+        </Badge>
+      )}
+    </div>
+
+    {bannerMsg && (
+      <div
+        className="panel"
+        style={{
+          padding: '12px 16px',
+          marginBottom: '16px',
+          borderColor: bannerMsg.tone === 'green' ? '#86efac' : '#fde68a',
+          background: bannerMsg.tone === 'green' ? '#f0fdf4' : '#fffbeb',
+          color: bannerMsg.tone === 'green' ? '#166534' : '#92400e',
+          fontSize: '13px',
+          fontWeight: 500
+        }}
+      >
+        {bannerMsg.text}
+      </div>
+    )}
+
     <div className="billing-summary">
       <div>
         <span className="modal-icon"><Icon name="sparkles"/></span>
-        <div><small>CURRENT PLAN</small><h2>Free workspace</h2><p>3 of 5 ad sets used this month</p></div>
+        <div>
+          <small>CURRENT PLAN</small>
+          <h2>{loading ? 'Loading...' : isPremium ? 'Premium workspace' : 'Free workspace'}</h2>
+          <p>
+            {isPremium
+              ? `Unlimited ad sets · Renews ${billing?.current_period_end ? new Date(billing.current_period_end).toLocaleDateString() : 'monthly'}`
+              : `${usedCount} of ${limitCount} ad sets used this month`}
+          </p>
+        </div>
       </div>
       <div className="billing-meter">
-        <span><b>Monthly usage</b><small>Resets June 1</small></span>
-        <div className="progress"><i style={{ width: '60%' }}/></div>
-        <b>60%</b>
+        <span><b>Monthly usage</b><small>{isPremium ? 'Unlimited' : 'Resets monthly'}</small></span>
+        <div className="progress"><i style={{ width: `${usagePct}%` }}/></div>
+        <b>{isPremium ? '∞' : `${usagePct}%`}</b>
       </div>
     </div>
+
     <div className="pricing-grid">
       <article className="price-card">
         <Badge>FREE</Badge>
         <h2>$0 <small>/ forever</small></h2>
         <p>Everything you need to test AdCraft.</p>
-        <Button variant="secondary" disabled>Current plan</Button>
+        {isPremium ? (
+          <Button variant="secondary" disabled={actionLoading} onClick={handleCancel}>
+            Switch to Free
+          </Button>
+        ) : (
+          <Button variant="secondary" disabled>Current plan</Button>
+        )}
         <ul>
           {['5 ad sets per month', '10 copy variations per set', 'Standard banner templates', 'PNG & JPG export'].map(x => (
             <li key={x}><Icon name="check" size={16}/>{x}</li>
           ))}
         </ul>
       </article>
+
       <article className="price-card featured">
         <span className="popular">MOST POPULAR</span>
         <Badge tone="purple">PREMIUM</Badge>
         <h2>$19 <small>/ month</small></h2>
         <p>For marketers ready to create at scale.</p>
-        <Button>Upgrade to Premium <Icon name="arrow"/></Button>
+        {isPremium ? (
+          <Button variant="secondary" disabled={actionLoading} onClick={handleCancel}>
+            {actionLoading ? 'Updating...' : 'Cancel subscription'}
+          </Button>
+        ) : (
+          <div style={{ display: 'grid', gap: '8px' }}>
+            <Button disabled={actionLoading || loading} onClick={handleUpgrade}>
+              {actionLoading ? 'Redirecting...' : <>Upgrade with Stripe <Icon name="arrow"/></>}
+            </Button>
+            {billing && !billing.stripe_configured && (
+              <Button variant="secondary" disabled={actionLoading} onClick={handleDemoUpgrade}>
+                Simulate Payment (Test Mode)
+              </Button>
+            )}
+          </div>
+        )}
         <ul>
-          {['Unlimited ad sets', 'Premium templates & formats', 'Brand kit and custom fonts', 'Priority AI generation', 'High-resolution exports'].map(x => (
+          {['Unlimited ad sets', 'All 6 templates & 4 formats', 'Brand kit and custom fonts', 'Priority AI copy generation', 'High-resolution exports'].map(x => (
             <li key={x}><Icon name="check" size={16}/>{x}</li>
           ))}
         </ul>
       </article>
     </div>
+
     <div className="panel billing-history">
-      <div className="panel-head"><div><h2>Billing history</h2><p>Your invoices and payment status</p></div></div>
-      <div className="empty-inline"><span><Icon name="card"/></span><div><b>No billing history yet</b><p>Your invoices will appear here after you upgrade.</p></div></div>
+      <div className="panel-head"><div><h2>Billing history</h2><p>Your Stripe invoices and payment status</p></div></div>
+      {!billing || billing.payments.length === 0 ? (
+        <div className="empty-inline">
+          <span><Icon name="card"/></span>
+          <div><b>No billing history yet</b><p>Your invoices will appear here after you upgrade.</p></div>
+        </div>
+      ) : (
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
+            <thead>
+              <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--line)', color: 'var(--muted)' }}>
+                <th style={{ padding: '10px 8px' }}>Date</th>
+                <th style={{ padding: '10px 8px' }}>Description</th>
+                <th style={{ padding: '10px 8px' }}>Amount</th>
+                <th style={{ padding: '10px 8px' }}>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {billing.payments.map(p => (
+                <tr key={p.id} style={{ borderBottom: '1px solid var(--line)' }}>
+                  <td style={{ padding: '10px 8px' }}>{new Date(p.created_at).toLocaleDateString()}</td>
+                  <td style={{ padding: '10px 8px', fontWeight: 600 }}>{p.description || 'Premium Subscription'}</td>
+                  <td style={{ padding: '10px 8px' }}>${(p.amount_cents / 100).toFixed(2)} {p.currency.toUpperCase()}</td>
+                  <td style={{ padding: '10px 8px' }}>
+                    <Badge tone={p.status === 'paid' ? 'green' : 'purple'}>{p.status.toUpperCase()}</Badge>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   </div>
 }
@@ -3893,7 +4087,7 @@ export default function App() {
           setTemplateId(qTemplate)
           setScreen('studio')
           setTimeout(() => triggerBannerGeneration({ template_id: qTemplate }), 150)
-        } else if (qScreen && ['dashboard', 'create', 'copies', 'studio', 'projects', 'templates', 'brand', 'settings', 'landing'].includes(qScreen)) {
+        } else if (qScreen && ['dashboard', 'create', 'copies', 'studio', 'projects', 'templates', 'brand', 'billing', 'settings', 'landing'].includes(qScreen)) {
           setScreen(qScreen)
         }
       } catch {}
@@ -4196,7 +4390,7 @@ export default function App() {
               onSelectTemplate={handleSelectTemplateFromLibrary}
             />
           )}
-          {screen === 'billing' && <Billing/>}
+          {screen === 'billing' && <Billing onRefreshAll={refreshAllData}/>}
           {screen === 'admin' && <AdminPortal authUser={authUser} setScreen={setScreen}/>}
           {screen === 'settings' && (
             <Settings

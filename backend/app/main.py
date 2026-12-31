@@ -18,6 +18,7 @@ from .api.notifications import router as notifications_router
 from .api.analytics import router as analytics_router
 from .api.auth import router as auth_router
 from .api.admin import router as admin_router
+from .api.billing import router as billing_router
 
 # Initialize database schema
 init_db()
@@ -34,6 +35,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
+    allow_origin_regex=r"https://.*\.vercel\.app",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -65,6 +67,7 @@ app.include_router(notifications_router, prefix=settings.API_V1_STR)
 app.include_router(analytics_router, prefix=settings.API_V1_STR)
 app.include_router(auth_router, prefix=settings.API_V1_STR)
 app.include_router(admin_router, prefix=settings.API_V1_STR)
+app.include_router(billing_router, prefix=settings.API_V1_STR)
 
 # Custom Validation Error Handler
 @app.exception_handler(RequestValidationError)
